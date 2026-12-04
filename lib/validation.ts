@@ -27,6 +27,7 @@ export const listingSchema = z.object({
       z.array(z.number().int().min(1).max(24)).max(24),
     )
     .optional(),
+  evidencePhotoIds: z.record(z.string().max(100), z.array(z.string().min(1).max(36)).max(24)).optional(),
   brand: scalar.optional(),
   item_type: scalar.optional(),
   color: z.union([scalar, z.array(scalar).max(10)]).optional(),
@@ -34,6 +35,7 @@ export const listingSchema = z.object({
   material: scalar.optional(),
   condition: z.enum(CONDITIONS).optional(),
   condition_notes: z.string().max(3000).optional(),
+  review_flags: z.array(text).max(10).optional(),
   measurements: text.optional(),
   suggested_price: z
     .union([
@@ -61,8 +63,19 @@ export const listingSchema = z.object({
     .refine((v) => Object.keys(v).length <= 100, "Too many specifics")
     .optional(),
   item_profile: text.optional(),
+  package: z
+    .object({
+      weightOz: z.number().finite().positive().max(2400).optional(),
+      lengthIn: z.number().finite().positive().max(200).optional(),
+      widthIn: z.number().finite().positive().max(200).optional(),
+      heightIn: z.number().finite().positive().max(200).optional(),
+      quote: text,
+      photoIndices: z.array(z.number().int().min(1).max(24)).max(24),
+    })
+    .optional(),
 });
 export const imageSchema = z.object({
+  photoId: z.string().min(1).max(36).optional(),
   mediaType: z.enum(["image/jpeg", "image/png", "image/webp"]),
   data: z.string().min(1).max(2_800_000),
 });

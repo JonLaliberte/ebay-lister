@@ -1,23 +1,25 @@
 import { describe, expect, it, vi } from "vitest";
-import type Anthropic from "@anthropic-ai/sdk";
+import type OpenAI from "openai";
+import type { Response } from "openai/resources/responses/responses";
 import { sortPhotos, SortUnavailableError } from "@/lib/sortPipeline";
 import type { WireImage } from "@/lib/images";
 
 // A tiny valid-looking base64 payload; content is never decoded in the pipeline.
 const IMG: WireImage = { mediaType: "image/jpeg", data: "aGVsbG8=" };
 
-function groupResponse(json: unknown): Anthropic.Message {
+function groupResponse(json: unknown): Response {
   return {
-    content: [{ type: "text", text: JSON.stringify(json) }],
-  } as unknown as Anthropic.Message;
+    status: "completed",
+    output_text: JSON.stringify(json),
+  } as unknown as Response;
 }
 
-function mockClient(create: ReturnType<typeof vi.fn>): Anthropic {
-  return { messages: { create } } as unknown as Anthropic;
+function mockClient(create: ReturnType<typeof vi.fn>): OpenAI {
+  return { responses: { create } } as unknown as OpenAI;
 }
 
 describe("sortPhotos time budgeting", () => {
-  it("caps each Anthropic call's timeout and disables SDK-internal retries", async () => {
+  it("caps each OpenAI call's timeout and disables SDK-internal retries", async () => {
     const create = vi
       .fn()
       .mockResolvedValue(

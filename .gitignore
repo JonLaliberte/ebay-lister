@@ -23,11 +23,14 @@ next-env.d.ts
 .claude/
 public/test-photos.json
 
-# vercel local project link
-.vercel
 .env*
 
 /playwright-report/
 /test-results/
+!.env.example
 
-/supabase/.temp/
+# photo files (DATA_DIR default)
+/data/
+
+# Last successful production image (written on the deployment server).
+.deployed-image*

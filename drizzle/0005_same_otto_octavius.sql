@@ -1,0 +1,1 @@
+ALTER TABLE `uploads` ADD `item_id` varchar(36);

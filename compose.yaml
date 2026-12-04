@@ -1,0 +1,44 @@
+# Local development stack.
+#   docker compose up -d db        MariaDB only (then `npm run dev`)
+services:
+  db:
+    image: mariadb:11
+    environment:
+      MARIADB_ROOT_PASSWORD: lister
+      MARIADB_DATABASE: lister
+    ports:
+      - "3307:3306"
+    volumes:
+      - db:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # The production image, built locally: `docker compose up --build`.
+  # Don't run it and `npm run dev` at the same time unless one has
+  # LISTER_WORKER=off: they share the database, and only one worker may run.
+  app:
+    build:
+      context: .
+      args:
+        APP_VERSION: local
+    ports:
+      - "3000:3000"
+    env_file:
+      - path: .env.local
+        required: false
+    environment:
+      DATABASE_URL: mysql://root:lister@db:3306/lister
+      APP_URL: http://localhost:3000
+    volumes:
+      # Same folder `npm run dev` uses. On Linux it must be writable by uid 1000
+      # (the image's `node` user): `sudo chown 1000:1000 data`.
+      - ./data:/data
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  db:

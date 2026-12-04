@@ -20,12 +20,11 @@ import {
 import { enforceCardinality, sanitizeNumericAspects } from "@/lib/ebay/aspects";
 import { fillRecommendedAspects } from "@/lib/ebay/aspectFill";
 import { validateAspects } from "@/lib/ebay/draft";
-import { EBAY_COOKIE, accessTokenFromCookie } from "@/lib/ebay/session";
+import { getAccessToken } from "@/lib/ebay/session";
 import { signReview } from "@/lib/review";
-import { withDeadline } from "@/lib/network";
+import { isTransientFailure, withDeadline } from "@/lib/network";
 import { collectUsage, currentUsage } from "@/lib/ai-usage";
-export const maxDuration = 180;
-export async function prepareListing(body: any, sealedConnection?: string) {
+export async function prepareListing(body: any) {
   return (
     await collectUsage(() =>
       withDeadline(150_000, async () => {
@@ -47,7 +46,7 @@ export async function prepareListing(body: any, sealedConnection?: string) {
             throw new Error(
               "Could not resolve a category matching this department. Review the department/category and enter the correct leaf category ID.",
             );
-          const token = await accessTokenFromCookie(sealedConnection);
+          const token = await getAccessToken();
           const [meta, ids] = await Promise.all([
             categoryAspects(id),
             acceptedConditionIds(id, token ?? undefined),
@@ -119,6 +118,22 @@ export async function prepareListing(body: any, sealedConnection?: string) {
             usage: currentUsage(),
           });
         } catch (e) {
+          // A rate limit, a 5xx, or a dropped/timed-out connection from eBay
+          // (taxonomy lookups, token refresh) is worth retrying — report it
+          // distinctly from a real validation/category problem so the caller
+          // (the job queue) retries later instead of recording a permanent
+          // "could not prepare" for the item.
+          if (isTransientFailure(e)) {
+            console.error("[prepare] transient eBay failure:", e);
+            return NextResponse.json(
+              {
+                ok: false,
+                error: "eBay is temporarily unavailable — please try again shortly.",
+                usage: currentUsage(),
+              },
+              { status: 503 },
+            );
+          }
           return NextResponse.json(
             { ok: false, error: validationMessage(e), usage: currentUsage() },
             { status: 422 },

@@ -52,8 +52,8 @@ function tokenErrorMessage(status: number, body: string): string {
       "eBay rejected your app credentials (401 invalid_client). This is the App ID / " +
       "Cert ID pair, not the authorization code you pasted. Check that EBAY_CLIENT_SECRET " +
       "(Cert ID) and EBAY_CLIENT_ID (App ID) come from the same Production keyset — sandbox " +
-      "keys won't work — have no stray spaces or line breaks, and that you redeployed in " +
-      "Vercel after setting them."
+      "keys won't work — have no stray spaces or line breaks, and that you restarted " +
+      "the server after setting them."
     );
   }
   if (/invalid_request/i.test(body)) {
@@ -86,7 +86,12 @@ async function postToken(
   });
   if (!resp.ok) {
     const text = await resp.text().catch(() => "");
-    throw new Error(tokenErrorMessage(resp.status, text));
+    // Attach the numeric status so callers (lib/services/prepare.ts) can tell
+    // a transient failure (429/5xx — eBay is briefly unavailable) from a
+    // permanent one (bad credentials, bad grant) without parsing the message.
+    throw Object.assign(new Error(tokenErrorMessage(resp.status, text)), {
+      status: resp.status,
+    });
   }
   return (await resp.json()) as TokenResponse;
 }

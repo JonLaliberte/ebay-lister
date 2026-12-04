@@ -2,7 +2,7 @@
   "name": "ebay-lister-web",
   "version": "1.0.0",
   "private": true,
-  "description": "Friendly web app that turns item photos into ready-to-post eBay listings using Claude.",
+  "description": "Friendly web app that turns item photos into ready-to-post eBay listings using OpenAI.",
   "license": "SEE LICENSE IN LICENSE",
   "scripts": {
     "dev": "next dev",
@@ -11,23 +11,31 @@
     "lint": "tsc --noEmit",
     "test": "vitest run",
     "test:browser": "playwright test",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "db:generate": "drizzle-kit generate",
+    "test:db": "TEST_DATABASE_URL=mysql://root:lister@127.0.0.1:3307/mysql vitest run"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^0.124.0",
-    "@supabase/supabase-js": "^2.115.0",
-    "inngest": "^4.20.0",
+    "drizzle-orm": "^0.45.3",
+    "file-saver": "^2.0.5",
+    "heic-convert": "^2.1.0",
+    "jszip": "^3.10.2",
+    "mysql2": "^3.24.4",
     "next": "^15.5.25",
+    "openai": "^7.23.0",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
+    "sharp": "^0.35.4",
     "zod": "^4.5.4"
   },
   "devDependencies": {
     "@playwright/test": "^1.63.0",
+    "@types/file-saver": "^2.0.7",
+    "@types/heic-convert": "^2.1.1",
     "@types/node": "^22.13.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
-    "fake-indexeddb": "^6.2.5",
+    "drizzle-kit": "^0.31.11",
     "prettier": "^3.9.6",
     "typescript": "^5.7.0",
     "vitest": "^4.1.10"

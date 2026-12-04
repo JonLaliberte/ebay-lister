@@ -1,0 +1,1 @@
+ALTER TABLE `items` ADD `inventory_claimed_sku` varchar(50);

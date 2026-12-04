@@ -6,7 +6,7 @@ import {
   PHOTO_FACT_SCHEMA,
 } from "@/lib/photo-facts";
 import { remainingTime } from "@/lib/network";
-import { measuredMessage } from "@/lib/ai-usage";
+import { measuredMessage, outputText } from "@/lib/ai-usage";
 // Category-aware, photo-grounded item-specifics fill.
 //
 // The initial analysis model writes generic specifics without knowing which
@@ -22,8 +22,18 @@ import { measuredMessage } from "@/lib/ai-usage";
 //
 // Strictly best-effort: any failure leaves the aspects untouched.
 
-import { getClient, parseModelJson } from "@/lib/anthropic";
-import { toImageBlock, urlImageBlock, type WireImage } from "@/lib/images";
+import {
+  getClient,
+  jsonFormat,
+  parseModelJson,
+  reasoningParams,
+} from "@/lib/openai";
+import {
+  textBlock,
+  toImageBlock,
+  urlImageBlock,
+  type WireImage,
+} from "@/lib/images";
 import type { ListingResult } from "@/lib/types";
 import type { AspectMeta } from "./taxonomy";
 import {
@@ -33,7 +43,7 @@ import {
   MAX_MULTI_VALUES,
 } from "./aspects";
 
-const FILL_MODEL = "claude-sonnet-4-6";
+const FILL_MODEL = "gpt-6-sol";
 // Prompt-size bound, applied AFTER priority sorting — a category with 60
 // aspects fills its required + recommended ones first, never junk-first.
 const MAX_ASPECTS_TO_FILL = 40;
@@ -88,9 +98,9 @@ export async function fillRecommendedAspects(
   meta: AspectMeta[],
   sku: string,
   images: WireImage[] = [],
-  // When the client pre-uploaded photos to eBay (batched to dodge Vercel's
-  // body limit), the publish request has no base64 in hand — the vision pass
-  // reads the eBay-hosted URLs instead, so photo grounding survives.
+  // When photos were uploaded to eBay before publishing, the publish call has
+  // no base64 in hand — the vision pass reads the eBay-hosted URLs instead, so
+  // photo grounding survives.
   imageUrls: string[] = [],
 ): Promise<void> {
   const have = new Set(Object.keys(aspects).map((k) => k.toLowerCase()));
@@ -130,6 +140,7 @@ export async function fillRecommendedAspects(
     description: clip(listing.description, 900),
   };
 
+  const evidenceImages = images.slice(0, MAX_FILL_IMAGES).filter((img) => Boolean(toImageBlock(img)));
   const imageBlocks = (
     images.length
       ? images.slice(0, MAX_FILL_IMAGES).map(toImageBlock)
@@ -166,32 +177,25 @@ Return {"facts":[{"name":"Material","value":"Cashmere","basis":"label","quote":"
       client,
       {
         model: FILL_MODEL,
-        max_tokens: 2200,
-        output_config: {
-          format: {
-            type: "json_schema",
-            schema: {
-              type: "object",
-              additionalProperties: false,
-              properties: {
-                facts: { type: "array", items: PHOTO_FACT_SCHEMA },
-              },
-              required: ["facts"],
-            },
+        ...reasoningParams(FILL_MODEL, "low", 2200),
+        text: jsonFormat("specifics", {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            facts: { type: "array", items: PHOTO_FACT_SCHEMA },
           },
-        },
-        messages: [
+          required: ["facts"],
+        }),
+        input: [
           {
             role: "user",
-            content: [...imageBlocks, { type: "text", text: prompt }],
+            content: [...imageBlocks, textBlock(prompt)],
           },
         ],
       },
       { timeout: remainingTime(60_000), maxRetries: 0 },
     );
-    const block = resp.content.find((b) => b.type === "text");
-    const text = block && block.type === "text" ? block.text : "";
-    const filled = parseModelJson<{ facts?: unknown[] }>(text);
+    const filled = parseModelJson<{ facts?: unknown[] }>(outputText(resp));
 
     const byLower = new Map(unfilled.map((a) => [a.name.toLowerCase(), a]));
     let added = 0;
@@ -233,6 +237,13 @@ Return {"facts":[{"name":"Material","value":"Cashmere","basis":"label","quote":"
           ? vals.slice(0, MAX_MULTI_VALUES)
           : vals.slice(0, 1);
       listing.evidence = { ...listing.evidence, [a.name]: fact.photoIndices };
+      // Existing facts keep their original provenance when preparation uses
+      // a different selection. Only this newly generated fact gets new IDs.
+      listing.evidencePhotoIds = {
+        ...listing.evidencePhotoIds,
+        [a.name]: fact.photoIndices.map((n) => evidenceImages[n - 1]?.photoId)
+          .filter((id): id is string => Boolean(id)),
+      };
       if (isEstimate(fact))
         listing.estimates = {
           ...listing.estimates,

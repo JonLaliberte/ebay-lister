@@ -7,38 +7,39 @@ import {
   validationMessage,
 } from "@/lib/validation";
 import { collectUsage, currentUsage } from "@/lib/ai-usage";
-import { measuredMessage } from "@/lib/ai-usage";
+import { measuredMessage, outputText } from "@/lib/ai-usage";
 import { NextRequest, NextResponse } from "next/server";
-import type Anthropic from "@anthropic-ai/sdk";
+import type OpenAI from "openai";
 import {
   getClient,
+  jsonFormat,
   parseModelJson,
-  AnthropicAuthError,
-  anthropicAuthError,
-} from "@/lib/anthropic";
+  reasoningParams,
+  OpenAIAuthError,
+  openaiAuthError,
+  openaiTransientStatus,
+} from "@/lib/openai";
 import { guardApiRequest, safeErrorResponse } from "@/lib/api-guard";
 import {
   PROFILE_ROUTER_PROMPT,
   buildProfiledAnalysisPrompt,
   normalizeItemProfile,
 } from "@/lib/prompts";
-import { toImageBlock, type ImageBlock } from "@/lib/images";
+import { textBlock, toImageBlock, type ImageBlock } from "@/lib/images";
 import { optimizeTitle } from "@/lib/titleOptimizer";
 import { applyPriceMarkup, priceMarkupPercent } from "@/lib/pricing";
+import { applyWriterConditionDefault } from "@/lib/listing-defaults";
+import { packageFromLabel, type RawPackageLabel } from "@/lib/shipping-defaults";
 import { resolveModel } from "@/lib/models";
 import type { AnalyzeRequestBody, ListingResult } from "@/lib/types";
 
-// Analysis takes 20-40s for a multi-photo item on a good day — and far longer
-// when the API is slow. Run under the platform's 300s cap with our own budget
-// (below) so a slow run fails with an error we control and a working Retry,
-// not a platform kill (FUNCTION_INVOCATION_TIMEOUT).
-export const maxDuration = 300;
-
-const ANALYSIS_MODEL = "claude-opus-4-8";
-const ROUTER_MODEL = "claude-sonnet-4-6";
+const ANALYSIS_MODEL = "gpt-6-sol";
+const ROUTER_MODEL = "gpt-6-luna";
 const MAX_IMAGES = 24;
 
-// Stop starting work once the budget is spent — headroom under maxDuration.
+// Analysis takes 20-40s for a multi-photo item on a good day — and far longer
+// when the API is slow. Stop starting work once the budget is spent, so a slow
+// run fails with an error we control and a working Retry.
 const ANALYZE_TIME_BUDGET_MS = 250_000;
 // Per-call caps: the SDK's default timeout is 10 MINUTES, so without these one
 // stalled call would eat the whole function budget. SDK-internal retries stay
@@ -47,6 +48,23 @@ const ROUTER_TIMEOUT_MS = 20_000;
 const ANALYSIS_CALL_TIMEOUT_MS = 120_000;
 // Don't bother starting a call with less budget than this left.
 const MIN_CALL_MS = 5_000;
+
+// The seller's input for this listing goes in the user message, after the
+// photos: the system prompt stays identical per profile, so it stays cached.
+function sellerContext(body: AnalyzeRequestBody): string {
+  const parts: string[] = [];
+  const instructions = body.sellerInstructions?.trim().slice(0, 2000);
+  if (instructions)
+    parts.push(
+      `Instructions from the seller for this listing. They come from the seller, not from the photos: follow them, and treat facts the seller states as verified. You are writing as the seller, so state these facts directly in the first person or as plain statements, never as "the seller reports" or "the seller confirms".\n<seller_instructions>\n${instructions}\n</seller_instructions>`,
+    );
+  const locked = body.lockedFacts?.trim().slice(0, 20_000);
+  if (locked)
+    parts.push(
+      `Values the seller confirmed and locked. They are kept exactly as given whatever you return; treat them as facts and keep the title, description and specifics consistent with them.\n${locked}`,
+    );
+  return parts.length ? parts.join("\n\n") + "\n\n" : "";
+}
 
 function toImageBlocks(images: AnalyzeRequestBody["images"]): ImageBlock[] {
   const blocks: ImageBlock[] = [];
@@ -61,7 +79,7 @@ function toImageBlocks(images: AnalyzeRequestBody["images"]): ImageBlock[] {
 // Falls back to hard_goods when the router can't run (error or budget spent) —
 // same fallback the catch below has always used.
 async function routeProfile(
-  client: Anthropic,
+  client: OpenAI,
   imageBlocks: ImageBlock[],
   requested: string,
   routerModel: string,
@@ -79,34 +97,26 @@ async function routeProfile(
       client,
       {
         model: routerModel,
-        max_tokens: 300,
-        messages: [
+        ...reasoningParams(routerModel, "none", 300),
+        input: [
           {
             role: "user",
-            content: [
-              ...imageBlocks,
-              { type: "text", text: PROFILE_ROUTER_PROMPT },
-            ],
+            content: [...imageBlocks, textBlock(PROFILE_ROUTER_PROMPT)],
           },
         ],
       },
       { timeout: Math.min(ROUTER_TIMEOUT_MS, remaining), maxRetries: 0 },
     );
-    const text = firstText(resp);
+    const text = outputText(resp);
     const data = parseModelJson<{ profile?: string }>(text);
     const routed = normalizeItemProfile(data?.profile ?? "auto");
     return routed !== "auto" ? routed : "hard_goods";
   } catch (e) {
     // Auth/billing failures must surface, not silently fall back to a profile.
-    const fatal = anthropicAuthError(e);
+    const fatal = openaiAuthError(e);
     if (fatal) throw fatal;
     return "hard_goods";
   }
-}
-
-function firstText(resp: Anthropic.Message): string {
-  const block = resp.content.find((b) => b.type === "text");
-  return block && block.type === "text" ? block.text.trim() : "";
 }
 
 async function handle(input: unknown) {
@@ -142,7 +152,7 @@ async function handle(input: unknown) {
     );
   }
 
-  let client: Anthropic;
+  let client: OpenAI;
   try {
     client = getClient();
   } catch (e) {
@@ -180,28 +190,22 @@ async function handle(input: unknown) {
           client,
           {
             model: analysisModel,
-            max_tokens: 5000,
-            output_config: {
-              format: { type: "json_schema", schema: AI_LISTING_SCHEMA },
-            },
+            ...reasoningParams(analysisModel, "medium", 5000),
+            text: jsonFormat("listing", AI_LISTING_SCHEMA),
             // System prompt is large and identical across requests for the same
-            // profile — cache it to cut cost and latency.
-            system: [
-              {
-                type: "text",
-                text: systemPrompt,
-                cache_control: { type: "ephemeral" },
-              },
-            ],
-            messages: [
+            // profile — OpenAI caches the prefix automatically; the key keeps
+            // same-profile requests routed to the same cache.
+            instructions: systemPrompt,
+            prompt_cache_key: `analysis-${profile}`,
+            input: [
               {
                 role: "user",
                 content: [
                   ...imageBlocks,
-                  {
-                    type: "text",
-                    text: "Analyze these photos and return the listing JSON now.",
-                  },
+                  textBlock(
+                    sellerContext(body) +
+                      "Analyze these photos and return the listing JSON now.",
+                  ),
                 ],
               },
             ],
@@ -211,18 +215,29 @@ async function handle(input: unknown) {
             maxRetries: 0,
           },
         );
-        const raw = parseModelJson<Record<string, unknown>>(firstText(resp));
+        const raw = parseModelJson<Record<string, unknown>>(outputText(resp));
         const specifics = Array.isArray(raw.specifics) ? raw.specifics : [];
         const supported = specifics.filter((s) =>
           acceptedPhotoFact(s, imageBlocks.length),
         );
         const listing = parseListing({
           ...raw,
+          review_flags: Array.isArray(raw.review_flags)
+            ? raw.review_flags
+                .filter((f): f is string => typeof f === "string" && !!f.trim())
+                .slice(0, 10)
+                .map((f) => f.trim().slice(0, 500))
+            : [],
           item_specifics: Object.fromEntries(
             supported.map((s: any) => [s.name, s.value]),
           ),
         });
         listing.description = cleanGeneratedDescription(listing.description);
+        applyWriterConditionDefault(listing);
+        listing.package = packageFromLabel(
+          raw.package_label as RawPackageLabel | undefined,
+          imageBlocks.length,
+        );
         listing.item_profile = profile;
         listing.evidence = Object.fromEntries(
           supported.map((s: any) => [s.name, s.photoIndices]),
@@ -241,7 +256,7 @@ async function handle(input: unknown) {
         );
         return NextResponse.json({ ok: true, listing, usage: currentUsage() });
       } catch (err) {
-        const fatal = anthropicAuthError(err);
+        const fatal = openaiAuthError(err);
         if (fatal) throw fatal; // auth/billing won't fix itself on retry
         lastErr = err;
         if (attempt < 2) {
@@ -251,11 +266,25 @@ async function handle(input: unknown) {
     }
     throw lastErr;
   } catch (e) {
-    if (e instanceof AnthropicAuthError) {
+    if (e instanceof OpenAIAuthError) {
       console.error("[analyze] auth/billing failure:", e.message);
       return NextResponse.json(
         { ok: false, error: e.message },
         { status: e.status },
+      );
+    }
+    // A rate limit, a 5xx, or a dropped/timed-out connection is worth
+    // retrying — surface it distinctly so the caller (the job queue) retries
+    // later instead of spending one of the item's few counted attempts.
+    const transient = openaiTransientStatus(e);
+    if (transient) {
+      console.error(`[analyze] transient OpenAI failure (${transient}):`, e);
+      return NextResponse.json(
+        {
+          ok: false,
+          error: "OpenAI is temporarily unavailable — please try again shortly.",
+        },
+        { status: transient },
       );
     }
     return safeErrorResponse(

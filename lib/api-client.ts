@@ -1,90 +1,88 @@
 "use client";
-import { requestText } from "./text-dialog";
 
-let pendingCode: Promise<string | null> | null = null;
-function askForCode(message: string): Promise<string | null> {
-  if (!pendingCode)
-    pendingCode = requestText(message, true).finally(() => {
-      pendingCode = null;
-    });
-  return pendingCode;
-}
+// Thin JSON wrappers for the app's own API routes. The sign-in cookie
+// (lib/access.ts) goes along automatically.
 
-/**
- * Client-side fetch wrapper for the AI API routes.
- *
- * When the deployment has APP_SECRET set, the server answers 401 with
- * code ACCESS_CODE_REQUIRED until the request carries the matching
- * `x-app-secret` header. We ask the user once, remember the code in
- * localStorage, and retry — so each device prompts a single time.
- */
-
-const STORAGE_KEY = "listing-writer:access-code";
-
-function storedCode(): string | null {
-  try {
-    return window.localStorage.getItem(STORAGE_KEY);
-  } catch {
-    return null;
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    public status: number,
+    public body: Record<string, unknown>,
+  ) {
+    super(message);
   }
 }
 
-function saveCode(code: string): void {
-  try {
-    window.localStorage.setItem(STORAGE_KEY, code);
-  } catch {
-    /* private browsing — code just won't persist */
-  }
-}
-
-export function clearAccessCode(): void {
-  try {
-    window.localStorage.removeItem(STORAGE_KEY);
-  } catch {
-    /* noop */
-  }
-}
-
-async function accessRequired(res: Response): Promise<boolean> {
-  if (res.status !== 401) return false;
-  try {
-    return (await res.clone().json()).code === "ACCESS_CODE_REQUIRED";
-  } catch {
-    return false;
-  }
-}
-
-async function doFetch(
-  path: string,
-  body: unknown,
-  code: string | null,
-): Promise<Response> {
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-  };
-  if (code) headers["x-app-secret"] = code;
-  return fetch(path, { method: "POST", headers, body: JSON.stringify(body) });
-}
-
-/**
- * POST to an API route, handling the access-code handshake. Prompts the user
- * for the code when the server requires one (or when a saved code went stale).
- */
-export async function apiPost(path: string, body: unknown): Promise<Response> {
-  let code = storedCode();
-  let res = await doFetch(path, body, code);
-
-  // Up to two prompt attempts: covers both "no code yet" and "wrong code".
-  for (let attempt = 0; attempt < 2 && (await accessRequired(res)); attempt++) {
-    const entered = await askForCode(
-      attempt === 0
-        ? "Enter your access code. This is the APP_SECRET you set in Vercel (Settings → Environment Variables) — not your Anthropic API key."
-        : "That didn't match the APP_SECRET set in Vercel — try again:",
-    );
-    if (!entered || !entered.trim()) return res; // user cancelled — surface the 401
-    code = entered.trim();
-    res = await doFetch(path, body, code);
-    if (res.status !== 401) saveCode(code);
-  }
+// When the sign-in has expired (or the access code changed), reload: the
+// page request then goes to /login. Other 401s (eBay not connected) pass.
+export function watchAccess(res: Response): Response {
+  if (res.status === 401)
+    void res
+      .clone()
+      .json()
+      .then((b) => {
+        if (b?.code === "ACCESS_REQUIRED") window.location.reload();
+      })
+      .catch(() => {});
   return res;
+}
+
+async function send(method: string, path: string, body?: unknown): Promise<Response> {
+  return watchAccess(
+    await fetch(path, {
+      method,
+      cache: "no-store",
+      headers:
+        body === undefined ? undefined : { "Content-Type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    }),
+  );
+}
+
+export function apiPost(path: string, body: unknown = {}): Promise<Response> {
+  return send("POST", path, body);
+}
+
+export function apiPatch(path: string, body: unknown): Promise<Response> {
+  return send("PATCH", path, body);
+}
+
+export function apiPut(path: string, body: unknown): Promise<Response> {
+  return send("PUT", path, body);
+}
+
+export function apiDelete(path: string): Promise<Response> {
+  return send("DELETE", path);
+}
+
+// Parse a JSON reply. A body that is not a JSON object (a proxy's HTML error
+// page, an empty reply) reads as {} so callers only deal with one shape.
+export async function readJson(res: Response): Promise<Record<string, unknown>> {
+  const text = await res.text();
+  if (!text) return {};
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return parsed && typeof parsed === "object"
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+// Await a request and return its JSON body. A non-2xx reply or `ok: false`
+// throws an ApiError carrying the server's `error` text (or `fallback`), the
+// status and the parsed body (for 409 codes and 422 issues).
+export async function apiJson<T = Record<string, unknown>>(
+  request: Promise<Response>,
+  fallback: string,
+): Promise<T> {
+  const res = await request;
+  const body = await readJson(res);
+  if (!res.ok || body.ok === false) {
+    const message =
+      typeof body.error === "string" && body.error ? body.error : fallback;
+    throw new ApiError(message, res.status, body);
+  }
+  return body as T;
 }

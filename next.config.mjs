@@ -5,16 +5,15 @@ const projectRoot = dirname(fileURLToPath(import.meta.url));
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  // Self-contained server (.next/standalone/server.js) for the Docker image.
+  output: "standalone",
   // Pin the workspace root to this project (a stray lockfile elsewhere on the
   // machine would otherwise confuse Next's root detection).
   outputFileTracingRoot: projectRoot,
-  // The analyze API receives base64 photos in the request body.
-  // Photos are resized in the browser first, but allow generous headroom.
-  experimental: {
-    serverActions: {
-      bodySizeLimit: "12mb",
-    },
-  },
+  // heic-convert wraps libheif compiled to JavaScript (a large Emscripten
+  // bundle); load it from node_modules at runtime instead of bundling it.
+  // sharp is already on Next's built-in list.
+  serverExternalPackages: ["heic-convert"],
   async headers() {
     return [
       {

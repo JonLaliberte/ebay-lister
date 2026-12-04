@@ -7,9 +7,6 @@ import { searchComps } from "@/lib/ebay/comps";
 import { applyPriceMarkup, priceMarkupPercent } from "@/lib/pricing";
 import type { ListingResult } from "@/lib/types";
 
-// One Browse-API search; quick.
-export const maxDuration = 30;
-
 // Market price check for a drafted listing: active-comp count, median, and
 // range. Uses the app-level eBay token, so it works before a seller connects.
 export async function researchListing(input: unknown) {

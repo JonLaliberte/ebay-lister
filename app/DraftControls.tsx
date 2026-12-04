@@ -1,18 +1,35 @@
 "use client";
 import { useState, useRef, useEffect } from "react";
-import type { ItemGroup, Photo } from "@/lib/types";
+import type { ItemGroup, ListingResult, PhotoView } from "@/lib/types";
+import type { ItemChanges } from "@/lib/server/items";
 import type { AccountOptions } from "@/lib/ebay/publish";
 import { applyShippingDefaults } from "@/lib/shipping-defaults";
 import { requestText } from "@/lib/text-dialog";
 import { loadAccountOptions } from "@/lib/account-options-client";
-import { apiPost } from "@/lib/api-client";
-import { draftIssues } from "@/lib/client-review";
+import { clientIssues } from "@/lib/item-filters";
+import { evidencePhotoNumbers } from "@/lib/photo-evidence";
+import { specificLock } from "@/lib/listing-locks";
+import { LockToggle } from "@/app/LockToggle";
 interface Props {
   group: ItemGroup;
-  photoById: (id: string) => Photo | undefined;
-  onGroupEdit: (id: string, patch: Partial<ItemGroup>) => void;
+  photoById: (id: string) => PhotoView | undefined;
+  onGroupEdit: (
+    id: string,
+    changes: ItemChanges,
+    opts?: { auto?: boolean },
+  ) => void;
+  onPrepare: (id: string) => Promise<void>;
+  onRecheckPrices: (id: string) => Promise<void>;
+  onToggleAnalysis: (photoId: string, selected: boolean) => void;
 }
-export function DraftControls({ group: g, photoById, onGroupEdit }: Props) {
+export function DraftControls({
+  group: g,
+  photoById,
+  onGroupEdit,
+  onPrepare,
+  onRecheckPrices,
+  onToggleAnalysis,
+}: Props) {
   const [busy, setBusy] = useState(false);
   const [options, setOptions] = useState<AccountOptions>();
   const [error, setError] = useState("");
@@ -27,7 +44,8 @@ export function DraftControls({ group: g, photoById, onGroupEdit }: Props) {
   }, [Boolean(g.listing)]);
   if (!g.listing) return null;
   const l = g.listing;
-  const edit = (patch: Partial<typeof l>) => {
+  // The server marks the price check stale whenever the listing changes.
+  const edit = (patch: Partial<ListingResult>) => {
     const next = { ...l, ...patch };
     if (patch.item_specifics) {
       for (const [key, field] of [
@@ -39,6 +57,7 @@ export function DraftControls({ group: g, photoById, onGroupEdit }: Props) {
         if (key in patch.item_specifics)
           next[field] = patch.item_specifics[key];
       next.evidence = {};
+      next.evidencePhotoIds = {};
       next.estimates = Object.fromEntries(
         Object.entries(l.estimates ?? {}).filter(
           ([k]) =>
@@ -47,13 +66,18 @@ export function DraftControls({ group: g, photoById, onGroupEdit }: Props) {
         ),
       );
     }
-    onGroupEdit(g.id, {
-      listing: next,
-      compsStatus: "stale",
-      comps: undefined,
-    });
+    onGroupEdit(g.id, { listing: next });
   };
   const specifics = l.item_specifics ?? {};
+  const lock = (field: string) => (
+    <LockToggle group={g} field={field} onGroupEdit={onGroupEdit} />
+  );
+  // Men/Women only means something for clothing, shoes and accessories.
+  const apparel =
+    l.item_profile === "clothing" ||
+    /^(womens|mens)_/.test(l.category ?? "") ||
+    Boolean(specifics.Department);
+  const pkg = l.package;
   const names = [
     ...new Set([
       ...(g.preparation?.aspects ?? [])
@@ -62,33 +86,11 @@ export function DraftControls({ group: g, photoById, onGroupEdit }: Props) {
       ...Object.keys(specifics),
     ]),
   ];
-  async function prepare() {
+  async function run(action: (id: string) => Promise<void>) {
     setBusy(true);
     setError("");
     try {
-      const images = (g.analysisPhotoIds ?? g.photoIds)
-        .map(photoById)
-        .filter((p): p is Photo => Boolean(p) && p!.analysisSelected !== false)
-        .map((p) => ({ mediaType: p.mediaType, data: p.data }));
-      const r = await apiPost("/api/ebay/prepare", {
-        listing: l,
-        images,
-        enrich: !g.preparation,
-      });
-      const d = await r.json();
-      if (!d.ok) throw new Error(d.error);
-      if (latest.current.listing !== l)
-        throw new Error(
-          "The draft changed while preparing. Prepare it again to keep your edits.",
-        );
-      onGroupEdit(g.id, {
-        listing: d.listing,
-        preparation: d.preparation,
-        preparationError: undefined,
-        usage: [...(g.usage ?? []), ...(d.usage ?? [])],
-        comps: undefined,
-        compsStatus: "stale",
-      });
+      await action(g.id);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -104,39 +106,21 @@ export function DraftControls({ group: g, photoById, onGroupEdit }: Props) {
       const current = latest.current;
       const shipping = applyShippingDefaults(current.shipping ?? {}, options);
       if (JSON.stringify(shipping) !== JSON.stringify(current.shipping ?? {}))
-        onGroupEdit(g.id, { shipping });
+        onGroupEdit(g.id, { shipping }, { auto: true });
     } catch (e) {
       setError((e as Error).message);
     } finally {
       setBusy(false);
     }
   }
-  async function research() {
-    setBusy(true);
-    setError("");
-    onGroupEdit(g.id, { compsStatus: "loading", comps: undefined });
-    try {
-      const r = await apiPost("/api/ebay/comps", { listing: l });
-      const d = await r.json();
-      if (latest.current.listing !== l) return;
-      onGroupEdit(g.id, {
-        comps: d.comps,
-        compsStatus: d.comps?.ok ? "ready" : "unavailable",
-      });
-      if (!d.ok) throw new Error(d.error);
-    } catch (e) {
-      setError((e as Error).message);
-      onGroupEdit(g.id, { compsStatus: "unavailable" });
-    } finally {
-      setBusy(false);
-    }
-  }
+  const issues = clientIssues(g);
   return (
     <fieldset
       disabled={busy || g.postStatus === "posted" || g.postStatus === "posting"}
       className="draft-controls"
     >
       <legend>Review eBay details</legend>
+      {apparel && (
       <label>
         Clothing department
         <select
@@ -168,6 +152,7 @@ export function DraftControls({ group: g, photoById, onGroupEdit }: Props) {
           <option>Men</option>
         </select>
       </label>
+      )}
       {!!g.preparation?.suggestions?.length && (
         <label>
           Suggested category
@@ -185,6 +170,7 @@ export function DraftControls({ group: g, photoById, onGroupEdit }: Props) {
           </select>
         </label>
       )}
+      <div className="lock-row">
       <label>
         Category ID{" "}
         <input
@@ -195,8 +181,10 @@ export function DraftControls({ group: g, photoById, onGroupEdit }: Props) {
           }
         />
       </label>
-      <button type="button" onClick={prepare}>
-        {busy ? "Working…" : "Prepare category and specifics"}
+      {lock("category")}
+      </div>
+      <button type="button" onClick={() => void run(onPrepare)}>
+        {busy ? "Working…" : "Prepare category and specifics again"}
       </button>
       {g.preparation && <p>{g.preparation.categoryName}</p>}
       {(error || g.preparationError) && (
@@ -228,6 +216,7 @@ export function DraftControls({ group: g, photoById, onGroupEdit }: Props) {
           </select>
         </label>
       )}
+      <div className="lock-row">
       <label>
         Condition / testing notes
         <textarea
@@ -235,22 +224,21 @@ export function DraftControls({ group: g, photoById, onGroupEdit }: Props) {
           onChange={(e) => edit({ condition_notes: e.target.value })}
         />
       </label>
+      {lock("condition_notes")}
+      </div>
       <details open>
         <summary>
           Editable item specifics — AI estimates are marked; check them before posting
         </summary>
         {names.map((name) => {
           const meta = g.preparation?.aspects.find((a) => a.name === name);
+          const citedPhotos = evidencePhotoNumbers(l, name, g.photoIds);
           return (
-            <label key={name} className="specific-edit">
+            <div key={name} className="lock-row">
+            <label className="specific-edit">
               {name}
-              {l.evidence?.[name]?.length
-                ? ` (AI cites photo ${l.evidence[name]
-                    .map((n) => {
-                      const id = g.evidencePhotoIds?.[n - 1];
-                      return id ? g.photoIds.indexOf(id) + 1 : n;
-                    })
-                    .join(", ")}; verify)`
+              {citedPhotos.length
+                ? ` (AI cites photo ${citedPhotos.join(", ")}; verify)`
                 : ""}
               {l.estimates?.[name] ? (
                 <span className="estimate-tag">
@@ -292,6 +280,9 @@ export function DraftControls({ group: g, photoById, onGroupEdit }: Props) {
                 />
               )}
             </label>
+            {/* Brand and Size are also listing fields: one lock for both. */}
+            {lock(name === "Brand" ? "brand" : name === "Size" ? "size" : specificLock(name))}
+            </div>
           );
         })}
         <button
@@ -308,8 +299,9 @@ export function DraftControls({ group: g, photoById, onGroupEdit }: Props) {
       <details>
         <summary>Photos and analysis evidence ({g.photoIds.length})</summary>
         <p>
-          All item photos publish. Choose which photos the AI reads; include
-          labels and defects. Originals are saved on this device.
+          All item photos publish. Choose which photos the AI reads when it
+          writes the listing; include labels and defects. Originals are kept on
+          the server.
         </p>
         {g.photoIds.map((id, i) => {
           const p = photoById(id);
@@ -318,35 +310,18 @@ export function DraftControls({ group: g, photoById, onGroupEdit }: Props) {
               <label>
                 <input
                   type="checkbox"
-                  checked={(g.analysisPhotoIds ?? g.photoIds).includes(id)}
-                  onChange={(e) =>
-                    onGroupEdit(g.id, {
-                      analysisPhotoIds: e.target.checked
-                        ? [...(g.analysisPhotoIds ?? g.photoIds), id]
-                        : (g.analysisPhotoIds ?? g.photoIds).filter(
-                            (x) => x !== id,
-                          ),
-                    })
-                  }
+                  checked={p.analysisSelected}
+                  onChange={(e) => onToggleAnalysis(id, e.target.checked)}
                 />
                 Use photo {i + 1} for analysis
               </label>
               <img src={p.previewUrl} width={80} alt={`Item photo ${i + 1}`} />
-              {p.original && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const u = URL.createObjectURL(p.original!);
-                    const a = document.createElement("a");
-                    a.href = u;
-                    a.download = `${g.sku}-${i + 1}-original`;
-                    a.click();
-                    setTimeout(() => URL.revokeObjectURL(u), 1000);
-                  }}
-                >
-                  Save original
-                </button>
-              )}
+              <a
+                href={`/api/photos/${id}/original`}
+                download={`${g.sku}-${i + 1}-original`}
+              >
+                Save original
+              </a>
             </div>
           ) : null;
         })}
@@ -367,8 +342,8 @@ export function DraftControls({ group: g, photoById, onGroupEdit }: Props) {
         </p>
         {options && options.returns.length === 0 && (
           <p className="note-error">
-            No returns-accepted policy was found. Check your eBay return policy,
-            then reload policies here.
+            No return policy was found. Check your eBay return policies, then
+            reload policies here.
           </p>
         )}
         <button type="button" onClick={() => void loadOptions(true)}>
@@ -407,12 +382,25 @@ export function DraftControls({ group: g, photoById, onGroupEdit }: Props) {
             </select>
           </label>
         ))}
-        <details>
+        <details open={Boolean(pkg)}>
           <summary>Package weight and dimensions (optional)</summary>
           <p className="note">
             Leave blank for your flat-fee shipping. No package measurements will
             be sent unless you enter them.
           </p>
+          {pkg && (
+            <p className="note">
+              Printed on the box or label: “{pkg.quote}” →{" "}
+              {[
+                pkg.weightOz && `${pkg.weightOz} oz`,
+                pkg.lengthIn && `${pkg.lengthIn} × ${pkg.widthIn} × ${pkg.heightIn} in`,
+              ]
+                .filter(Boolean)
+                .join(", ")}
+              . Empty fields below were filled from it; that is the product, so
+              add your packing before posting.
+            </p>
+          )}
           {(
             [
               ["weightOz", "Packed weight (oz)"],
@@ -451,13 +439,14 @@ export function DraftControls({ group: g, photoById, onGroupEdit }: Props) {
           </p>
         )}
       </details>
-      <button type="button" onClick={research}>
-        Refresh comparable asking prices
+      <button type="button" onClick={() => void run(onRecheckPrices)}>
+        Re-check comparable asking prices
       </button>
       {g.compsStatus && g.compsStatus !== "ready" && (
         <p>
-          Market research: {g.compsStatus}. The AI price is an unverified
-          estimate.
+          Market research:{" "}
+          {g.compsStatus === "loading" ? "checking on the server…" : g.compsStatus}.
+          The AI price is an unverified estimate.
         </p>
       )}
       {g.comps?.sources && (
@@ -480,6 +469,34 @@ export function DraftControls({ group: g, photoById, onGroupEdit }: Props) {
           ))}
         </details>
       )}
+      {!!g.soldComps?.sources.length && (
+        <details>
+          <summary>
+            Inspect sold sources · {g.soldComps.sources.length} sale
+            {g.soldComps.sources.length === 1 ? "" : "s"} in {g.soldComps.days} days
+          </summary>
+          <p>
+            Checked {new Date(g.soldComps.checkedAt).toLocaleDateString()} for “{g.soldComps.query}”. A best
+            offer shows the asking price (eBay hides the accepted amount), so
+            those are left out of the median and range. Verify identity,
+            condition and accessories.
+          </p>
+          {g.soldComps.sources.map((s) => (
+            <p key={s.id}>
+              {s.soldDate ?? "date unknown"} ·{" "}
+              <a href={s.url} target="_blank" rel="noreferrer">
+                {s.title}
+              </a>{" "}
+              — ${s.price.toFixed(2)} +{" "}
+              {s.shipping === undefined
+                ? "unknown shipping"
+                : `$${s.shipping.toFixed(2)} shipping`}
+              {s.bestOffer && " · best offer"}
+              {s.auction && " · auction"}
+            </p>
+          ))}
+        </details>
+      )}
       {!!g.usage?.length && (
         <p>
           AI usage so far:{" "}
@@ -493,9 +510,9 @@ export function DraftControls({ group: g, photoById, onGroupEdit }: Props) {
           (recorded calls; bulk sorting separate).
         </p>
       )}
-      {draftIssues(g).length > 0 && (
+      {issues.length > 0 && (
         <ul aria-label="Review issues">
-          {draftIssues(g).map((i) => (
+          {issues.map((i) => (
             <li key={i}>{i}</li>
           ))}
         </ul>

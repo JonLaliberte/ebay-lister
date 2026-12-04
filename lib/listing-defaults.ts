@@ -28,9 +28,23 @@ export function applyListingDefaults(
     }
   }
   // 2990 is Pre-owned Excellent. 3000 must not be used as a substitute:
-  // in these clothing categories it means Pre-owned Good.
-  if (!listing.ebay_condition && acceptedIds.has(2990)) {
+  // in these clothing categories it means Pre-owned Good. Only the default
+  // grade maps here: a grade the seller chose (or for parts) stays.
+  if (
+    !listing.ebay_condition &&
+    acceptedIds.has(2990) &&
+    (!listing.condition || listing.condition === "EXCELLENT")
+  ) {
     listing.ebay_condition = "PRE_OWNED_EXCELLENT";
     listing.condition = "EXCELLENT";
   }
+}
+
+// Seller default: a written listing starts as Pre-owned Excellent. Only
+// broken/not-working stays as the writer graded it. A lower cosmetic grade
+// from the photos is dropped, not noted: condition notes are posted to eBay,
+// and the seller adds condition notes through the AI instructions.
+export function applyWriterConditionDefault(listing: ListingResult): void {
+  if (listing.condition === "FOR_PARTS_OR_NOT_WORKING") return;
+  listing.condition = "EXCELLENT";
 }

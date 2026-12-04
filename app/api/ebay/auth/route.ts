@@ -16,9 +16,9 @@ function setStateCookie(res: NextResponse, state: string): void {
   });
 }
 
-// Kick off the eBay connection after the app access code has been verified.
-// This cannot be a plain link/GET, because GET redirects cannot carry the
-// x-app-secret header stored by the browser.
+// Kick off the eBay connection: returns eBay's consent URL and sets the
+// short-lived state cookie the callback checks. The app calls this with POST;
+// a plain GET (a link or a crawler) is refused.
 export async function POST(req: NextRequest) {
   const denied = guardApiRequest(req);
   if (denied) return denied;
@@ -39,7 +39,7 @@ export async function POST(req: NextRequest) {
 
 export async function GET() {
   return NextResponse.json(
-    { ok: false, code: "ACCESS_CODE_REQUIRED", error: "Use the app to start eBay authorization." },
-    { status: 401 }
+    { ok: false, error: "Use the app to start eBay authorization." },
+    { status: 405, headers: { Allow: "POST" } }
   );
 }

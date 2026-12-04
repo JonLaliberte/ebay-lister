@@ -1,21 +1,42 @@
-name: Validate repair
-on: [push, pull_request]
+# Runs on every pull request.
+name: Validate
+
+on:
+  pull_request:
+  workflow_call:
+
 permissions:
   contents: read
+
 jobs:
   validate:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      # Same port as `docker compose up -d db`, so `npm run test:db` and the
+      # browser suite use their local defaults unchanged.
+      db:
+        image: mariadb:11
+        env:
+          MARIADB_ROOT_PASSWORD: lister
+        ports:
+          - 3307:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s --health-timeout=5s --health-retries=20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm test
-      - run: npm run build
       - run: npm run typecheck
+      # Unit tests plus the database suites (per-file throwaway databases).
+      - run: npm run test:db
+      - run: npm run build
       - run: npx playwright install --with-deps chromium
+      # Real server, fake OpenAI/eBay, fresh lister_e2e database.
       - run: npm run test:browser
       - uses: actions/upload-artifact@v4
         if: failure()

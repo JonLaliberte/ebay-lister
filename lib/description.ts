@@ -20,3 +20,47 @@ export function cleanGeneratedDescription(description: string): string {
       (_, start, letter) => start + letter.toUpperCase(),
     );
 }
+
+function escapeHtml(s: string): string {
+  return s
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+// eBay renders listingDescription as HTML, so plain-text line breaks and "- "
+// bullets would collapse into one run-on block and a literal "<" or "&" would
+// be read as markup. Blank lines split paragraphs, single newlines become
+// <br>, and runs of "- " / "• " / "* " lines become a <ul>.
+export function descriptionToHtml(text: string): string {
+  const out: string[] = [];
+  let para: string[] = [];
+  let list: string[] = [];
+  const flushPara = () => {
+    if (para.length) out.push(`<p>${para.join("<br>")}</p>`);
+    para = [];
+  };
+  const flushList = () => {
+    if (list.length)
+      out.push(`<ul>${list.map((li) => `<li>${li}</li>`).join("")}</ul>`);
+    list = [];
+  };
+  for (const raw of text.replace(/\r\n?/g, "\n").split("\n")) {
+    const line = raw.trim();
+    const bullet = line.match(/^[-•*]\s+(.*)$/);
+    if (!line) {
+      flushPara();
+      flushList();
+    } else if (bullet) {
+      flushPara();
+      list.push(escapeHtml(bullet[1]));
+    } else {
+      flushList();
+      para.push(escapeHtml(line));
+    }
+  }
+  flushPara();
+  flushList();
+  return out.join("");
+}

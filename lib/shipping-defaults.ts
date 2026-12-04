@@ -1,4 +1,5 @@
 import type { AccountOptions } from "./ebay/publish";
+import type { PackageLabel } from "./types";
 import type { ShippingSelection } from "./validation";
 const keys = {
   fulfillmentPolicyId: "fulfillment",
@@ -6,26 +7,148 @@ const keys = {
   returnPolicyId: "returns",
   locationKey: "locations",
 } as const;
-const names = {
-  fulfillmentPolicyId: "USPS Ground Advantage ($7.95), 2 day handling",
-  paymentPolicyId: "Managed Payments",
-  returnPolicyId: "Returns Accepted,Seller,30 Days,Money Back#1",
-  locationKey: "Hustle at Home Mom HQ",
-};
+
+/**
+ * The seller's usual policies and ship-from location, by their names on eBay.
+ * Set on the server (EBAY_DEFAULT_* in .env) and sent with the account
+ * options. A blank name means no default for that field.
+ */
+export type ShippingDefaultNames = Partial<Record<keyof typeof keys, string>>;
+
+/** Server only: the default names from the environment. */
+export function shippingDefaultNames(env: Record<string, string | undefined> = process.env): ShippingDefaultNames {
+  const names: ShippingDefaultNames = {
+    fulfillmentPolicyId: env.EBAY_DEFAULT_FULFILLMENT_POLICY?.trim(),
+    paymentPolicyId: env.EBAY_DEFAULT_PAYMENT_POLICY?.trim(),
+    returnPolicyId: env.EBAY_DEFAULT_RETURN_POLICY?.trim(),
+    locationKey: env.EBAY_DEFAULT_LOCATION?.trim(),
+  };
+  for (const key of Object.keys(names) as (keyof ShippingDefaultNames)[])
+    if (!names[key]) delete names[key];
+  return names;
+}
+
 const normalize = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "");
+/**
+ * Fills empty policy and location fields with the account's option whose name
+ * matches the configured default (case and punctuation ignored; a location is
+ * matched on its name, before the " · zip · country" suffix). Only an exact,
+ * unique match fills a field, and the owner's own choices are never replaced.
+ */
 export function applyShippingDefaults(
   current: Partial<ShippingSelection>,
   options: AccountOptions,
+  names: ShippingDefaultNames = options.defaults ?? {},
 ): Partial<ShippingSelection> {
   const next = { ...current };
   for (const key of Object.keys(keys) as (keyof typeof keys)[]) {
-    if (next[key]) continue;
+    const name = names[key];
+    if (next[key] || !name) continue;
     const matches = options[keys[key]].filter((o) =>
       key === "locationKey"
-        ? normalize(o.name.split("·")[0]) === normalize(names[key])
-        : normalize(o.name) === normalize(names[key]),
+        ? normalize(o.name.split("·")[0]) === normalize(name)
+        : normalize(o.name) === normalize(name),
     );
     if (matches.length === 1) next[key] = matches[0].id;
+  }
+  return next;
+}
+
+// What the writer returns for a printed weight/size (lib/ai-schema.ts).
+export interface RawPackageLabel {
+  weight?: number;
+  weight_unit?: string;
+  length?: number;
+  width?: number;
+  height?: number;
+  dimension_unit?: string;
+  quote?: string;
+  photoIndices?: number[];
+}
+
+const OZ_PER: Record<string, number> = { oz: 1, lb: 16, g: 1 / 28.349523125, kg: 35.27396195 };
+const IN_PER: Record<string, number> = { in: 1, cm: 1 / 2.54, mm: 1 / 25.4 };
+// Round up to 0.1: a package declared a little heavy or large is safer than
+// one declared light or small.
+const up = (n: number) => Math.ceil(n * 10 - 1e-9) / 10;
+
+/**
+ * A printed weight/size converted to oz and inches, or undefined when the
+ * photos show none. Only label text counts: without a quote and a photo it's
+ * a guess, and guesses are dropped. Out-of-range values are dropped too.
+ */
+export function packageFromLabel(
+  raw: RawPackageLabel | undefined,
+  photoCount: number,
+): PackageLabel | undefined {
+  if (!raw?.quote?.trim()) return undefined;
+  const photoIndices = (raw.photoIndices ?? []).filter(
+    (i) => Number.isInteger(i) && i >= 1 && i <= photoCount,
+  );
+  if (!photoIndices.length) return undefined;
+  const out: PackageLabel = { quote: raw.quote.trim().slice(0, 500), photoIndices };
+  const ozPer = OZ_PER[raw.weight_unit ?? ""];
+  if (ozPer && raw.weight && raw.weight > 0) {
+    const oz = up(raw.weight * ozPer);
+    if (oz <= 2400) out.weightOz = oz;
+  }
+  const inPer = IN_PER[raw.dimension_unit ?? ""];
+  const dims = [raw.length, raw.width, raw.height].map((d) =>
+    inPer && d && d > 0 ? up(d * inPer) : 0,
+  );
+  if (dims.every((d) => d > 0 && d <= 200))
+    [out.lengthIn, out.widthIn, out.heightIn] = dims;
+  return out.weightOz || out.lengthIn ? out : undefined;
+}
+
+/**
+ * Fills empty package fields from a printed label. The owner's own values are
+ * never replaced, and dimensions go in only as a full set of three.
+ */
+export function prefillPackage(
+  shipping: Partial<ShippingSelection>,
+  label: PackageLabel | undefined,
+): Partial<ShippingSelection> {
+  if (!label) return shipping;
+  const next = { ...shipping };
+  if (next.weightOz === undefined && label.weightOz) next.weightOz = label.weightOz;
+  if (
+    next.lengthIn === undefined &&
+    next.widthIn === undefined &&
+    next.heightIn === undefined &&
+    label.lengthIn &&
+    label.widthIn &&
+    label.heightIn
+  ) {
+    next.lengthIn = label.lengthIn;
+    next.widthIn = label.widthIn;
+    next.heightIn = label.heightIn;
+  }
+  return next;
+}
+
+/**
+ * Package fields that still hold what `label` filled in, removed. Called when
+ * the listing that read the label goes away (rewrite, photo change), so a new
+ * write can fill them from its own label, or leave them empty when it finds
+ * none. Values the owner changed differ from the label and stay.
+ */
+export function dropLabelPackage(
+  shipping: Partial<ShippingSelection>,
+  label: PackageLabel | undefined,
+): Partial<ShippingSelection> {
+  if (!label) return shipping;
+  const next = { ...shipping };
+  if (label.weightOz !== undefined && next.weightOz === label.weightOz) delete next.weightOz;
+  if (
+    label.lengthIn !== undefined &&
+    next.lengthIn === label.lengthIn &&
+    next.widthIn === label.widthIn &&
+    next.heightIn === label.heightIn
+  ) {
+    delete next.lengthIn;
+    delete next.widthIn;
+    delete next.heightIn;
   }
   return next;
 }

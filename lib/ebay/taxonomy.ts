@@ -1,4 +1,4 @@
-import { boundedFetch } from "@/lib/network";
+import { boundedFetch, isTransientFailure, isTransientHttpStatus } from "@/lib/network";
 // eBay Taxonomy API: resolve the correct LEAF category and its REQUIRED item
 // specifics (aspects) with valid values — instead of guessing from a static map.
 //
@@ -73,7 +73,10 @@ export async function appToken(): Promise<string> {
       scope: "https://api.ebay.com/oauth/api_scope",
     }).toString(),
   });
-  if (!resp.ok) throw new Error(`eBay app token failed (${resp.status})`);
+  if (!resp.ok)
+    throw Object.assign(new Error(`eBay app token failed (${resp.status})`), {
+      status: resp.status,
+    });
   const data = (await resp.json()) as {
     access_token: string;
     expires_in: number;
@@ -97,7 +100,16 @@ async function taxGet(path: string): Promise<any | null> {
       },
     },
   );
-  if (!resp.ok) return null;
+  if (!resp.ok) {
+    // A rate limit or an outage is worth surfacing to the caller so it can
+    // report "try again" instead of silently treating this as "no results" —
+    // everything else (a genuinely bad request) still resolves to null.
+    if (isTransientHttpStatus(resp.status))
+      throw Object.assign(new Error(`eBay taxonomy request failed (${resp.status})`), {
+        status: resp.status,
+      });
+    return null;
+  }
   return resp.json().catch(() => null);
 }
 
@@ -136,7 +148,12 @@ export async function suggestLeafCategories(
       if (out.length >= limit) break;
     }
     return out;
-  } catch {
+  } catch (e) {
+    // A transient failure (rate limit, 5xx, dropped connection) is worth
+    // telling the caller about, rather than silently reporting "no
+    // suggestions" — prepare.ts turns this into "try again" instead of a
+    // permanent "could not prepare".
+    if (isTransientFailure(e)) throw e;
     return [];
   }
 }
@@ -207,7 +224,8 @@ export async function categoryAspects(
       });
     }
     return out;
-  } catch {
+  } catch (e) {
+    if (isTransientFailure(e)) throw e;
     return [];
   }
 }
@@ -244,6 +262,14 @@ export async function acceptedConditionIds(
       },
     });
     if (!resp.ok) {
+      // A rate limit or an outage is worth surfacing (prepare.ts turns it
+      // into "try again"); anything else — a genuinely bad request — still
+      // falls back to "no policies found" as before.
+      if (isTransientHttpStatus(resp.status))
+        throw Object.assign(
+          new Error(`eBay condition policies request failed (${resp.status})`),
+          { status: resp.status },
+        );
       // Don't fail silently — this is exactly the path that mis-grades items.
       console.warn(
         `[ebay/taxonomy] condition policies unavailable for category ${categoryId} (HTTP ${resp.status})`,
@@ -263,6 +289,7 @@ export async function acceptedConditionIds(
     }
     return ids;
   } catch (e) {
+    if (isTransientFailure(e)) throw e;
     console.warn(
       `[ebay/taxonomy] condition policies failed for category ${categoryId}: ${(e as Error).message}`,
     );

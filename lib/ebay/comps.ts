@@ -10,7 +10,7 @@ import { boundedFetch } from "@/lib/network";
 // API requires special approval), so this is a sanity band, not gospel — the
 // UI presents it beside the AI estimate and the seller decides.
 
-import { EBAY_CURRENCY, EBAY_MARKETPLACE_ID } from "./config";
+import { EBAY_CURRENCY, EBAY_MARKETPLACE_ID, EBAY_SITE } from "./config";
 import type { CompsSummary, ListingResult } from "@/lib/types";
 
 const EBAY_BROWSE_SEARCH =
@@ -26,7 +26,7 @@ const BAD_COMP_TITLE_RE =
 
 const NEW_CONDITION_IDS = new Set([1000, 1500, 1750]);
 
-function isNewGrade(condition: string | undefined): boolean {
+export function isNewGrade(condition: string | undefined): boolean {
   return /^NEW/i.test(String(condition || ""));
 }
 
@@ -161,27 +161,131 @@ interface BrowseItem {
   itemGroupType?: string;
 }
 
+// A listing from any comp source (active Browse results, SoldComps sales),
+// normalized so every source goes through the same identity and quality checks.
+export interface CompCandidate {
+  id: string;
+  title: string;
+  url: string;
+  price: number;
+  currency?: string; // when stated, must be EBAY_CURRENCY
+  shipping?: number; // undefined = unknown
+  conditionId?: string;
+}
+
+// Price, currency, bad-title and condition-grade checks.
+function acceptableComp(
+  c: Pick<CompCandidate, "price" | "currency" | "title" | "conditionId">,
+  wantNew: boolean,
+): boolean {
+  if (!Number.isFinite(c.price) || c.price <= 0) return false;
+  // Comps must be priced in the currency the listing will publish in —
+  // mixing currencies would corrupt the median/band silently.
+  if (c.currency && c.currency !== EBAY_CURRENCY) return false;
+  if (BAD_COMP_TITLE_RE.test(c.title)) return false;
+  const condId = Number(c.conditionId);
+  if (Number.isFinite(condId) && condId > 0) {
+    const compIsNew = NEW_CONDITION_IDS.has(condId);
+    if (compIsNew !== wantNew) return false;
+  }
+  return true;
+}
+
 export function filterComps(
   items: BrowseItem[],
   listingCondition: string | undefined,
 ): number[] {
   const wantNew = isNewGrade(listingCondition);
-  const prices: number[] = [];
-  for (const it of items) {
-    const price = Number(it.price?.value);
-    if (!Number.isFinite(price) || price <= 0) continue;
-    // Comps must be priced in the currency the listing will publish in —
-    // mixing currencies would corrupt the median/band silently.
-    if (it.price?.currency && it.price.currency !== EBAY_CURRENCY) continue;
-    if (BAD_COMP_TITLE_RE.test(String(it.title || ""))) continue;
-    const condId = Number(it.conditionId);
-    if (Number.isFinite(condId) && condId > 0) {
-      const compIsNew = NEW_CONDITION_IDS.has(condId);
-      if (compIsNew !== wantNew) continue;
-    }
-    prices.push(price);
+  return items
+    .map((it) => ({
+      price: Number(it.price?.value),
+      currency: it.price?.currency,
+      title: String(it.title || ""),
+      conditionId: it.conditionId,
+    }))
+    .filter((c) => acceptableComp(c, wantNew))
+    .map((c) => c.price);
+}
+
+// Whether a comp's title describes the same item as `listing`. Results
+// retrieved by the listing's GTIN (`gtinMatched`) only need the size and
+// garment checks; descriptive searches must keep distinguishing phrases.
+export function titleMatches(
+  listing: ListingResult,
+  compTitle: string,
+  gtinMatched: boolean,
+): boolean {
+  const title = compTitle.toLowerCase();
+  if (!matchesApparelSize(title, listing)) return false;
+  if (isApparel(listing) && !gtinMatched)
+    return apparelMatchScore(title, listing) > 0;
+  // Require identifiers as complete tokens; R5 must not match R50.
+  const norm = (v: string) =>
+    " " +
+    v
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, " ")
+      .trim() +
+    " ";
+  if (
+    /^(mens|womens)_/.test(listing.category || "") &&
+    listing.item_type &&
+    !norm(listing.item_type)
+      .trim()
+      .split(/\s+/)
+      .every((word) => norm(title).includes(" " + word + " "))
+  )
+    return false;
+  // GTIN retrieval matches the product identifier even when sellers omit it
+  // from their titles. Descriptive searches must retain distinguishing phrases.
+  if (gtinMatched) return true;
+  const terms = comparisonTerms(listing);
+  if (terms.length)
+    return terms.every((term) =>
+      norm(term)
+        .trim()
+        .split(/\s+/)
+        .every((word) => norm(title).includes(" " + word + " ")),
+    );
+  const nonGtin = compIdentifiers(listing).filter((id) => !/^\d{8,14}$/.test(id));
+  return (
+    nonGtin.every((id) => norm(title).includes(norm(id))) &&
+    (!listing.material || norm(title).includes(norm(String(listing.material))))
+  );
+}
+
+// Links to eBay itself: ebay.com, or the configured marketplace's site.
+function isEbayItemUrl(url: string): boolean {
+  try {
+    const u = new URL(url);
+    const host = u.hostname.replace(/^www\./, "");
+    return u.protocol === "https:" && (host === "ebay.com" || host === EBAY_SITE);
+  } catch {
+    return false;
   }
-  return prices;
+}
+
+// The title-matched candidates that count as comps: one per eBay listing,
+// best apparel match first, then the price, currency, bad-title and
+// condition checks, and only links to eBay itself.
+export function acceptComps<T extends CompCandidate>(
+  listing: ListingResult,
+  candidates: T[],
+): T[] {
+  const wantNew = isNewGrade(listing.ebay_condition || listing.condition);
+  const seen = new Set<string>();
+  return candidates
+    .filter((c) => {
+      if (seen.has(c.id)) return false;
+      seen.add(c.id);
+      return true;
+    })
+    .sort((a, b) =>
+      isApparel(listing)
+        ? apparelMatchScore(b.title, listing) - apparelMatchScore(a.title, listing)
+        : 0,
+    )
+    .filter((c) => acceptableComp(c, wantNew) && isEbayItemUrl(c.url));
 }
 
 function percentile(sorted: number[], p: number): number {
@@ -300,49 +404,27 @@ export async function searchComps(
   }
   if (!items.length) items = await requestSearch(params);
   const identifiers = compIdentifiers(listing);
-  const seen = new Set<string>();
-  const match = (it: BrowseItem) => {
-    if (!it.itemId || !it.itemWebUrl) return false;
-    const title = String(it.title || "").toLowerCase();
-    if (!matchesApparelSize(title, listing)) return false;
-    if (isApparel(listing) && !gtinMatched)
-      return apparelMatchScore(title, listing) > 0;
-    // Require identifiers as complete tokens; R5 must not match R50.
-    const norm = (v: string) =>
-      " " +
-      v
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, " ")
-        .trim() +
-      " ";
-    if (
-      /^(mens|womens)_/.test(listing.category || "") &&
-      listing.item_type &&
-      !norm(listing.item_type)
-        .trim()
-        .split(/\s+/)
-        .every((word) => norm(title).includes(" " + word + " "))
-    )
-      return false;
-    // GTIN retrieval matches the product identifier even when sellers omit it
-    // from their titles. Descriptive searches must retain distinguishing phrases.
-    if (gtinMatched) return true;
-    const terms = comparisonTerms(listing);
-    if (terms.length)
-      return terms.every((term) =>
-        norm(term)
-          .trim()
-          .split(/\s+/)
-          .every((word) => norm(title).includes(" " + word + " ")),
-      );
-    const nonGtin = identifiers.filter((id) => !/^\d{8,14}$/.test(id));
-    return (
-      nonGtin.every((id) => norm(title).includes(norm(id))) &&
-      (!listing.material ||
-        norm(title).includes(norm(String(listing.material))))
-    );
+  const fromBrowse = (it: BrowseItem): CompCandidate[] => {
+    if (!it.itemId || !it.itemWebUrl) return [];
+    if (!titleMatches(listing, String(it.title || ""), gtinMatched)) return [];
+    const shipping = it.shippingOptions?.[0]?.shippingCost;
+    return [
+      {
+        id: it.itemId,
+        title: it.title || "",
+        url: it.itemWebUrl,
+        price: Number(it.price?.value),
+        currency: it.price?.currency,
+        shipping:
+          shipping?.currency === EBAY_CURRENCY &&
+          Number.isFinite(Number(shipping.value))
+            ? Number(shipping.value)
+            : undefined,
+        conditionId: it.conditionId,
+      },
+    ];
   };
-  let candidates = items.filter(match);
+  const candidates = items.flatMap(fromBrowse);
   const fallback = isApparel(listing) ? apparelQuery(listing, true) : query;
   const queries = [query];
   // At most one broader retrieval; keep the same identity and size checks.
@@ -351,56 +433,22 @@ export async function searchComps(
     relaxed.set("q", fallback);
     try {
       const extra = await requestSearch(relaxed);
-      candidates.push(...extra.filter(match));
+      candidates.push(...extra.flatMap(fromBrowse));
       queries.push(fallback);
     } catch (error) {
       if (!candidates.length) throw error;
       // Keep already verified candidates when optional retrieval is unavailable.
     }
   }
-  candidates = candidates
-    .filter((it) => {
-      if (seen.has(it.itemId!)) return false;
-      seen.add(it.itemId!);
-      return true;
-    })
-    .sort((a, b) =>
-      isApparel(listing)
-        ? apparelMatchScore(b.title || "", listing) -
-          apparelMatchScore(a.title || "", listing)
-        : 0,
-    );
-  const sources = candidates
-    .filter((it) => filterComps([it], selectedCondition).length)
-    .map((it) => {
-      const shipping = it.shippingOptions?.[0]?.shippingCost;
-      const shippingPrice =
-        shipping?.currency === EBAY_CURRENCY &&
-        Number.isFinite(Number(shipping.value))
-          ? Number(shipping.value)
-          : undefined;
-      const price = Number(it.price!.value);
-      return {
-        id: it.itemId!,
-        title: it.title || "",
-        url: it.itemWebUrl!,
-        price,
-        shipping: shippingPrice,
-        total: shippingPrice === undefined ? undefined : price + shippingPrice,
-        condition: it.conditionId || "unknown",
-      };
-    })
-    .filter((it) => {
-      try {
-        const u = new URL(it.url);
-        return (
-          u.protocol === "https:" &&
-          (u.hostname === "www.ebay.com" || u.hostname === "ebay.com")
-        );
-      } catch {
-        return false;
-      }
-    });
+  const sources = acceptComps(listing, candidates).map((c) => ({
+    id: c.id,
+    title: c.title,
+    url: c.url,
+    price: c.price,
+    shipping: c.shipping,
+    total: c.shipping === undefined ? undefined : c.price + c.shipping,
+    condition: c.conditionId || "unknown",
+  }));
   const prices = sources
     .filter((s) => s.total !== undefined)
     .map((s) => s.total!);

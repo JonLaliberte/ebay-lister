@@ -1,20 +1,26 @@
 "use client";
 
 import { useState } from "react";
-import type { ItemGroup, Photo } from "@/lib/types";
+import type { ItemView, PhotoView, UploadView } from "@/lib/types";
+
+// "orphans" is the upload's inbox: photos in no item.
+type Target = string;
 
 interface ReviewBoardProps {
-  groups: ItemGroup[];
+  upload: UploadView;
+  groups: ItemView[];
   orphanIds: string[];
-  photoById: (id: string) => Photo | undefined;
+  photoById: (id: string) => PhotoView | undefined;
+  notices: Record<string, string>;
   onRename: (groupId: string, name: string) => void;
-  onRenameSku: (groupId: string, sku: string) => void;
-  onMovePhoto: (photoId: string, toGroupId: string | "orphans") => void;
+  onLocationNote: (groupId: string, note: string) => void;
+  onBlurSave: (groupId: string) => void;
+  onMovePhoto: (photoId: string, toGroupId: Target) => void;
   onReorderPhoto: (groupId: string, fromIndex: number, toIndex: number) => void;
   onDeleteGroup: (groupId: string) => void;
   onAddGroup: () => void;
-  onWriteAll: () => void;
-  onBack: () => void;
+  onConfirm: (groupId: string) => void;
+  onConfirmAll: () => void;
 }
 
 function MoveSelect({
@@ -24,8 +30,8 @@ function MoveSelect({
   onMovePhoto,
 }: {
   photoId: string;
-  currentGroupId: string | "orphans";
-  groups: ItemGroup[];
+  currentGroupId: Target;
+  groups: ItemView[];
   onMovePhoto: ReviewBoardProps["onMovePhoto"];
 }) {
   return (
@@ -33,15 +39,15 @@ function MoveSelect({
       className="move-select"
       value={currentGroupId}
       aria-label="Move photo to a different item"
-      onChange={(e) => onMovePhoto(photoId, e.target.value as string)}
+      onChange={(e) => onMovePhoto(photoId, e.target.value)}
       onClick={(e) => e.stopPropagation()}
     >
       {groups.map((g) => (
         <option key={g.id} value={g.id}>
-          {g.name}
+          {g.sku} · {g.name}
         </option>
       ))}
-      <option value="orphans">Needs review</option>
+      <option value="orphans">Needs review (inbox)</option>
     </select>
   );
 }
@@ -66,8 +72,8 @@ function Thumb({
   drag,
 }: {
   photoId: string;
-  groupId: string | "orphans";
-  groups: ItemGroup[];
+  groupId: Target;
+  groups: ItemView[];
   photoById: ReviewBoardProps["photoById"];
   onMovePhoto: ReviewBoardProps["onMovePhoto"];
   drag?: DragState;
@@ -89,8 +95,14 @@ function Thumb({
       onDragEnd={drag?.onDragEnd}
     >
       <div className="board-thumb-img">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={photo.previewUrl} alt="Item photo" />
+        {photo.processed ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={photo.previewUrl} alt="Item photo" />
+        ) : (
+          <span className="thumb-pending">
+            {photo.error ? `Can't read this photo: ${photo.error}` : "Processing…"}
+          </span>
+        )}
         {drag?.isCover && <span className="thumb-cover-badge">Cover</span>}
       </div>
       <MoveSelect
@@ -103,8 +115,8 @@ function Thumb({
   );
 }
 
-// A group's ordered photo strip with drag-to-reorder. Order is the eBay photo
-// order (first = cover), so reordering here flows straight through to publish.
+// An item's ordered photo strip with drag-to-reorder. Order is the eBay photo
+// order (first = cover); the server stores it as each photo's position.
 function PhotoGrid({
   group,
   groups,
@@ -112,8 +124,8 @@ function PhotoGrid({
   onMovePhoto,
   onReorderPhoto,
 }: {
-  group: ItemGroup;
-  groups: ItemGroup[];
+  group: ItemView;
+  groups: ItemView[];
   photoById: ReviewBoardProps["photoById"];
   onMovePhoto: ReviewBoardProps["onMovePhoto"];
   onReorderPhoto: ReviewBoardProps["onReorderPhoto"];
@@ -163,55 +175,81 @@ function PhotoGrid({
 }
 
 export function ReviewBoard({
+  upload,
   groups,
   orphanIds,
   photoById,
+  notices,
   onRename,
-  onRenameSku,
+  onLocationNote,
+  onBlurSave,
   onMovePhoto,
   onReorderPhoto,
   onDeleteGroup,
   onAddGroup,
-  onWriteAll,
-  onBack,
+  onConfirm,
+  onConfirmAll,
 }: ReviewBoardProps) {
   const totalPhotos =
     groups.reduce((n, g) => n + g.photoIds.length, 0) + orphanIds.length;
   const usableGroups = groups.filter((g) => g.photoIds.length > 0);
+  const headingId = `review-heading-${upload.id}`;
 
   return (
-    <section className="panel" aria-labelledby="review-heading">
+    <section className="panel" aria-labelledby={headingId}>
       <div className="result-head">
-        <h3 id="review-heading">
-          {groups.length} item{groups.length === 1 ? "" : "s"} found
+        <h3 id={headingId}>
+          {groups.length} item{groups.length === 1 ? "" : "s"} to check · upload
+          of {new Date(upload.createdAt).toLocaleString()}
         </h3>
-        <span className="badge">{totalPhotos} photos sorted</span>
+        <span className="badge">{totalPhotos} photos</span>
       </div>
       <p style={{ marginTop: 0, color: "var(--color-ink-soft)" }}>
-        Check the groupings below. Rename an item, drag photos to reorder them
-        (the first photo is the eBay cover), or use the menu under any photo to
-        move it to another item. Then write all the listings at once.
+        Check the groupings below. Rename an item, note where it is stored, drag
+        photos to reorder them (the first photo is the eBay cover), or use the
+        menu under any photo to move it. Nothing is written until you confirm —
+        then the server writes each listing, even after you close this tab.
       </p>
 
       <div className="board">
         {groups.map((group) => (
-          <article className="board-item" key={group.id}>
+          <article
+            className="board-item"
+            key={group.id}
+            data-sku={group.sku}
+            data-stage={group.stage}
+          >
             <header className="board-item-head">
-              <input
-                type="text"
-                className="board-sku"
-                value={group.sku}
-                aria-label="Item SKU / bin code"
-                placeholder="SKU"
-                onChange={(e) => onRenameSku(group.id, e.target.value)}
-              />
+              <span className="sku-tag" title="SKU, assigned automatically">
+                {group.sku}
+              </span>
               <input
                 type="text"
                 className="board-name"
                 value={group.name}
                 aria-label="Item name"
+                maxLength={255}
                 onChange={(e) => onRename(group.id, e.target.value)}
+                onBlur={() => onBlurSave(group.id)}
               />
+              <input
+                type="text"
+                className="board-location"
+                value={group.locationNote}
+                placeholder="Where it's stored (optional)"
+                aria-label={`Location note for ${group.name}`}
+                maxLength={255}
+                onChange={(e) => onLocationNote(group.id, e.target.value)}
+                onBlur={() => onBlurSave(group.id)}
+              />
+              <button
+                type="button"
+                className="btn-ghost"
+                disabled={group.photoIds.length === 0}
+                onClick={() => onConfirm(group.id)}
+              >
+                Confirm
+              </button>
               <button
                 type="button"
                 className="btn-ghost danger"
@@ -221,6 +259,11 @@ export function ReviewBoard({
                 Delete
               </button>
             </header>
+            {notices[group.id] && (
+              <p className="note note-error" role="alert">
+                {notices[group.id]}
+              </p>
+            )}
             {group.photoIds.length === 0 ? (
               <p className="board-empty">
                 Empty — move photos here using the menu under a photo.
@@ -262,19 +305,16 @@ export function ReviewBoard({
       )}
 
       <div className="result-actions">
-        <button type="button" className="btn btn-ghost" onClick={onBack}>
-          ← Back to photos
-        </button>
         <button type="button" className="btn btn-ghost" onClick={onAddGroup}>
           ＋ New item
         </button>
         <button
           type="button"
           className="btn btn-primary"
-          onClick={onWriteAll}
+          onClick={onConfirmAll}
           disabled={usableGroups.length === 0}
         >
-          ✍️ Write {usableGroups.length} listing
+          ✍️ Confirm all and write {usableGroups.length} listing
           {usableGroups.length === 1 ? "" : "s"}
         </button>
       </div>

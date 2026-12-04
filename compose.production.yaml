@@ -1,0 +1,74 @@
+# One app/worker and a bundled MariaDB. No ports are published on the host.
+# Your reverse proxy or tunnel reaches http://ebay-lister:3000 on
+# TUNNEL_NETWORK. Settings come from .env.production (scripts/init-production.sh).
+name: ebay-lister
+
+services:
+  db:
+    image: mariadb:11.8
+    restart: unless-stopped
+    environment:
+      MARIADB_DATABASE: lister
+      MARIADB_USER: lister
+      MARIADB_PASSWORD: ${MARIADB_PASSWORD:?Run scripts/init-production.sh first}
+      MARIADB_ROOT_PASSWORD: ${MARIADB_ROOT_PASSWORD:?Run scripts/init-production.sh first}
+    volumes:
+      - ${LISTER_DATA_DIR:?Set LISTER_DATA_DIR in .env.production}/database:/var/lib/mysql
+    networks: [database]
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+
+  app:
+    image: ${LISTER_IMAGE:?Use scripts/deploy.sh with an image tag or digest}
+    restart: unless-stopped
+    init: true
+    environment:
+      DATABASE_URL: mysql://lister:${MARIADB_PASSWORD}@db:3306/lister
+      SESSION_SECRET: ${SESSION_SECRET:?Run scripts/init-production.sh first}
+      APP_URL: ${APP_URL:?Set the public URL in .env.production}
+      APP_SECRET: ${APP_SECRET:?Set the access code (APP_SECRET) in .env.production}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      EBAY_CLIENT_ID: ${EBAY_CLIENT_ID:-}
+      EBAY_CLIENT_SECRET: ${EBAY_CLIENT_SECRET:-}
+      EBAY_RU_NAME: ${EBAY_RU_NAME:-}
+      PHOTO_RETENTION_DAYS: ${PHOTO_RETENTION_DAYS:-365}
+      OPENAI_ALLOWED_MODELS: ${OPENAI_ALLOWED_MODELS:-}
+      EBAY_DEFAULT_PACKAGE_WEIGHT_OZ: ${EBAY_DEFAULT_PACKAGE_WEIGHT_OZ:-16}
+      EBAY_DEFAULT_PACKAGE_LENGTH_IN: ${EBAY_DEFAULT_PACKAGE_LENGTH_IN:-12}
+      EBAY_DEFAULT_PACKAGE_WIDTH_IN: ${EBAY_DEFAULT_PACKAGE_WIDTH_IN:-9}
+      EBAY_DEFAULT_PACKAGE_HEIGHT_IN: ${EBAY_DEFAULT_PACKAGE_HEIGHT_IN:-3}
+      EBAY_DEFAULT_FULFILLMENT_POLICY: ${EBAY_DEFAULT_FULFILLMENT_POLICY:-}
+      EBAY_DEFAULT_PAYMENT_POLICY: ${EBAY_DEFAULT_PAYMENT_POLICY:-}
+      EBAY_DEFAULT_RETURN_POLICY: ${EBAY_DEFAULT_RETURN_POLICY:-}
+      EBAY_DEFAULT_LOCATION: ${EBAY_DEFAULT_LOCATION:-}
+      PRICE_MARKUP_PERCENT: ${PRICE_MARKUP_PERCENT:-}
+      SOLDCOMPS_API_KEY: ${SOLDCOMPS_API_KEY:-}
+      EBAY_MARKETPLACE_ID: ${EBAY_MARKETPLACE_ID:-EBAY_US}
+      EBAY_CATEGORY_TREE_ID: ${EBAY_CATEGORY_TREE_ID:-0}
+      EBAY_CURRENCY: ${EBAY_CURRENCY:-USD}
+    volumes:
+      - ${LISTER_DATA_DIR:?Set LISTER_DATA_DIR in .env.production}/photos:/data
+    networks:
+      database:
+      tunnel:
+        aliases: [ebay-lister]
+    depends_on:
+      db:
+        condition: service_healthy
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+
+networks:
+  database:
+    internal: true
+  tunnel:
+    external: true
+    name: ${TUNNEL_NETWORK:?Set the Docker network your proxy or tunnel is on}

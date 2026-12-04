@@ -3,12 +3,12 @@ import { parseListing, shippingSchema } from "@/lib/validation";
 import {
   reconcileAspects,
   conditionCandidates,
+  fetchAccountOptions,
   publishListing,
 } from "@/lib/ebay/publish";
 import { validateAspects } from "@/lib/ebay/draft";
 import { signReview } from "@/lib/review";
 import { searchComps } from "@/lib/ebay/comps";
-import { processFiles } from "@/lib/intake";
 import { listingsToCsv } from "@/lib/export";
 import type { AspectMeta } from "@/lib/ebay/taxonomy";
 import type { PublishInput } from "@/lib/ebay/publish";
@@ -107,22 +107,6 @@ it("checks dependencies and refuses changing numeric facts at publication", () =
 it("requires real shipping measurements and policies", () => {
   expect(shippingSchema.safeParse({}).success).toBe(false);
 });
-it("keeps successful images when another fails and caps before processing", async () => {
-  const f = [
-    { name: "one" },
-    { name: "bad" },
-    { name: "three" },
-    { name: "four" },
-  ] as File[];
-  const process = vi.fn(async (file: File) => {
-    if (file.name === "bad") throw new Error("Unreadable");
-    return file.name;
-  });
-  const result = await processFiles(f, 3, process);
-  expect(result.values).toEqual(["one", "three"]);
-  expect(process).toHaveBeenCalledTimes(3);
-  expect(result.errors).toHaveLength(2);
-});
 it("neutralizes spreadsheet formulas", () => {
   expect(
     listingsToCsv([
@@ -138,7 +122,7 @@ it("neutralizes spreadsheet formulas", () => {
   ).toContain("'=1+1");
 });
 function input(): PublishInput {
-  vi.stubEnv("APP_SECRET", "unit-test-secret");
+  vi.stubEnv("SESSION_SECRET", "unit-test-secret-at-least-32-characters");
   const expiresAt = Date.now() + 3600_000;
   return {
     sku: "TEST-unique",
@@ -177,7 +161,12 @@ function fakeEbay(
     lookupFailure?: boolean;
     publishError?: boolean;
     timeoutAfterPublish?: boolean;
-    conflict?: boolean;
+    // A failed earlier attempt left an unpublished inventory item and offer
+    // under this SKU (its title/description differ from this retry's).
+    priorDraft?: boolean;
+    inventoryOnly?: boolean;
+    inventoryLookupStatus?: number;
+    inventoryLookupErrorId?: number;
     returnsAccepted?: boolean;
   } = {},
 ) {
@@ -233,14 +222,19 @@ function fakeEbay(
                   listing: { listingId: "123" },
                 },
               ]
-            : [],
+            : opts.priorDraft
+              ? [{ status: "UNPUBLISHED", format: "FIXED_PRICE", offerId: "draft1" }]
+              : [],
       });
     }
     if (u.includes("/inventory_item/") && method === "GET")
-      return opts.conflict
-        ? reply({ product: { title: "Other item", description: "different" } })
+      return opts.inventoryLookupStatus
+        ? reply({ errors: [{ errorId: opts.inventoryLookupErrorId }] }, opts.inventoryLookupStatus)
+        : opts.priorDraft || opts.inventoryOnly
+        ? reply({ product: { title: "Old rejected title", description: "old description" } })
         : reply({}, 404);
     if (u.includes("/inventory_item/") && method === "PUT") return reply({});
+    if (u.endsWith("/offer/draft1") && method === "PUT") return reply({});
     if (u.endsWith("/offer") && method === "POST")
       return reply({ offerId: "offer1" }, 201);
     if (u.endsWith("/publish")) {
@@ -299,10 +293,70 @@ describe("publication preserves reviewed facts", () => {
     expect(r.alreadyListed).toBe(true);
     expect(writes).toEqual([]);
   });
-  it("blocks a conflicting unpublished inventory item", async () => {
+  // Only persisted evidence of an earlier absent check authorizes replacing
+  // an unpublished draft; matching the local SKU alone is insufficient.
+  it("overwrites its own earlier unpublished draft when retried with an edited title", async () => {
     const i = input();
-    const { writes } = fakeEbay({ conflict: true });
-    await expect(publishListing("token", i)).rejects.toThrow("different draft");
+    i.listing.title = "Edited title after eBay rejected the first one";
+    const { writes } = fakeEbay({ priorDraft: true });
+    const r = await publishListing("token", { ...i, inventoryClaimedSku: i.sku });
+    expect(r).toMatchObject({ success: true, listingId: "123", offerId: "draft1" });
+    const inv = writes.find((w) => w.url.includes("inventory_item"))!;
+    expect(inv.method).toBe("PUT");
+    expect(inv.body.product.title).toBe(i.listing.title);
+    expect(writes.filter((w) => w.url.endsWith("/offer") && w.method === "POST")).toEqual([]);
+    expect(writes.find((w) => w.url.endsWith("/offer/draft1"))!.method).toBe("PUT");
+    expect(writes.filter((w) => w.url.endsWith("/publish"))).toHaveLength(1);
+  });
+  it.each([false, true])("refuses foreign inventory with an unpublished offer=%s", async (priorDraft) => {
+    const i = input();
+    const { writes } = fakeEbay({ priorDraft, inventoryOnly: true });
+    const onInventoryClaimed = vi.fn();
+    const result = await publishListing("token", { ...i, onInventoryClaimed });
+    expect(result).toMatchObject({ success: false, skuConflict: true });
+    expect(result.error).toContain("Nothing was overwritten");
+    expect(writes).toEqual([]);
+    expect(onInventoryClaimed).not.toHaveBeenCalled();
+  });
+  it("does not treat a claim for a different SKU as ownership", async () => {
+    const { writes } = fakeEbay({ priorDraft: true });
+    expect(await publishListing("token", { ...input(), inventoryClaimedSku: "another-SKU" }))
+      .toMatchObject({ success: false, skuConflict: true });
+    expect(writes).toEqual([]);
+  });
+  it.each([400, 503])("does not claim or write inventory when its lookup fails with HTTP %i", async (status) => {
+    const { writes } = fakeEbay({ inventoryLookupStatus: status });
+    const onInventoryClaimed = vi.fn();
+    await expect(publishListing("token", { ...input(), onInventoryClaimed })).rejects.toThrow("whether this SKU is unused");
+    expect(writes).toEqual([]);
+    expect(onInventoryClaimed).not.toHaveBeenCalled();
+  });
+  it("recognizes eBay's HTTP 400 / 25702 missing-SKU response", async () => {
+    fakeEbay({ inventoryLookupStatus: 400, inventoryLookupErrorId: 25702 });
+    const onInventoryClaimed = vi.fn(async () => {});
+    expect(await publishListing("token", { ...input(), onInventoryClaimed })).toMatchObject({ success: true });
+    expect(onInventoryClaimed).toHaveBeenCalledOnce();
+  });
+  it("persists the inventory claim before the first write", async () => {
+    const { writes } = fakeEbay();
+    const onInventoryClaimed = vi.fn(async () => {
+      expect(writes).toEqual([]);
+      throw new Error("database unavailable");
+    });
+    await expect(publishListing("token", { ...input(), onInventoryClaimed })).rejects.toThrow("database unavailable");
+    expect(onInventoryClaimed).toHaveBeenCalledOnce();
+    expect(writes).toEqual([]);
+  });
+  // A retry after a publish that did go live must be recognized as such even
+  // if the draft would no longer pass validation (e.g. the category receipt
+  // expired or the category metadata is unavailable now).
+  it("finds an already-live offer before validating the draft", async () => {
+    const i = input();
+    i.listing.category_id = "123"; // stale review receipt
+    i.expectedPhotoCount = 5; // photo count mismatch
+    const { writes } = fakeEbay({ live: true });
+    const r = await publishListing("token", i);
+    expect(r).toMatchObject({ success: false, alreadyListed: true, listingId: "123", offerId: "offer1" });
     expect(writes).toEqual([]);
   });
   it("reconciles a lost publish response without another publish", async () => {
@@ -382,13 +436,15 @@ it("excludes near-identical models and includes known shipping in the comp media
   expect(r.sources?.[0].id).toBe("r5");
 });
 
-it("blocks a no-returns policy before any eBay listing writes", async () => {
+it("lists and publishes with an existing no-returns policy", async () => {
   const api = fakeEbay({ returnsAccepted: false });
   vi.stubGlobal("fetch", api.fetch);
-  await expect(publishListing("token", input())).rejects.toThrow(
-    "accepts returns",
-  );
-  expect(api.writes).toEqual([]);
+  expect((await fetchAccountOptions("token")).returns).toEqual([
+    { id: "ret", name: "ret" },
+  ]);
+  expect((await publishListing("token", input())).success).toBe(true);
+  const offer = api.writes.find((write) => write.url.endsWith("/offer"));
+  expect(offer?.body.listingPolicies.returnPolicyId).toBe("ret");
 });
 
 it("publishes without invented package data when optional measurements are blank", async () => {

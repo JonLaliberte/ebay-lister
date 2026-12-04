@@ -1,7 +1,8 @@
 import { parseListing, shippingSchema, skuSchema } from "@/lib/validation";
 import { verifyReview } from "@/lib/review";
 import { validateAspects } from "./draft";
-import { boundedFetch } from "@/lib/network";
+import { boundedFetch, isTransientHttpStatus } from "@/lib/network";
+import type { ShippingDefaultNames } from "@/lib/shipping-defaults";
 // eBay publish pipeline, ported from ebay_lister_v2_robust.py.
 // Sequence: upload photos → create inventory item → create offer → publish,
 // with recovery for missing item specifics, rejected conditions, and non-leaf
@@ -37,6 +38,7 @@ import {
   realBrand,
 } from "./identifiers";
 import { parseMeasurements } from "@/lib/measurements";
+import { descriptionToHtml } from "@/lib/description";
 import { APPAREL_CATEGORIES, PANTS_CATEGORIES } from "@/lib/categories";
 import type { ListingResult } from "@/lib/types";
 
@@ -574,7 +576,7 @@ export function reconcileAspects(
 
 // ── eBay error parsing (from the script) ─────────────────────────────────────
 
-function errorIds(r: EbayResp): number[] {
+function errorIds(r: Pick<EbayResp, "json">): number[] {
   try {
     return (r.json?.errors || []).map((e: any) => Number(e.errorId || 0));
   } catch {
@@ -590,7 +592,20 @@ const TRANSIENT_RETRIES = 2;
 const TRANSIENT_BASE_DELAY_MS = 1500;
 
 function isTransientEbayError(r: EbayResp): boolean {
-  return r.status >= 500 || errorIds(r).includes(25001);
+  return isTransientHttpStatus(r.status) || errorIds(r).includes(25001);
+}
+
+function ebayResponseError(message: string, response: { status: number; json?: unknown }): Error {
+  return Object.assign(new Error(message), {
+    status: response.status,
+    ebayErrorIds: errorIds({ json: response.json }),
+  });
+}
+
+function publishFailure(sku: string, stage: string, response: EbayResp, offerId?: string): PublishResult {
+  const error = publishErrorMessage(stage, response);
+  if (isTransientEbayError(response)) throw ebayResponseError(error, response);
+  return { success: false, sku, ...(offerId ? { offerId } : {}), error };
 }
 
 async function withTransientRetry(
@@ -638,7 +653,7 @@ function primaryEbayError(r: EbayResp): { errorId: number; message: string } {
   return { errorId: 0, message: (r.text || "").slice(0, 300) };
 }
 
-// One structured log line per publish failure, so Vercel Function Logs actually
+// One structured log line per publish failure, so the platform's logs actually
 // show what eBay rejected. Without this the whole path logged nothing, which is
 // why failed requests showed "No logs found for this request".
 function logPublishFailure(stage: string, sku: string, r: EbayResp): void {
@@ -881,6 +896,7 @@ async function uploadPhoto(
     body: form,
   });
   const text = await resp.text();
+  if (!resp.ok) throw ebayResponseError(`eBay photo upload failed (${resp.status}).`, resp);
   const m = text.match(/<FullURL>([^<]+)<\/FullURL>/);
   return m ? m[1] : null;
 }
@@ -899,6 +915,8 @@ export interface AccountOptions {
   payment: { id: string; name: string }[];
   returns: { id: string; name: string }[];
   locations: { id: string; name: string }[];
+  /** The configured default names (lib/shipping-defaults.ts); added by /api/ebay/options. */
+  defaults?: ShippingDefaultNames;
 }
 export async function fetchAccountOptions(
   accessToken: string,
@@ -914,9 +932,11 @@ export async function fetchAccountOptions(
     ebayRequest(accessToken, "GET", EBAY_ACC_BASE + "/return_policy?" + mp),
     ebayRequest(accessToken, "GET", EBAY_INV_BASE + "/location?limit=100"),
   ]);
-  if (results.some((r) => !r.ok))
-    throw new Error(
+  const failed = results.find((r) => !r.ok);
+  if (failed)
+    throw ebayResponseError(
       "Could not load all eBay policies and locations. Reconnect or retry.",
+      failed,
     );
   const rows = (r: EbayResp, key: string, id: string) =>
     (r.json?.[key] ?? []).map((x: any) => ({
@@ -926,12 +946,7 @@ export async function fetchAccountOptions(
   return {
     fulfillment: rows(results[0], "fulfillmentPolicies", "fulfillmentPolicyId"),
     payment: rows(results[1], "paymentPolicies", "paymentPolicyId"),
-    returns: (results[2].json?.returnPolicies ?? [])
-      .filter((policy: any) => policy.returnsAccepted === true)
-      .map((policy: any) => ({
-        id: String(policy.returnPolicyId),
-        name: String(policy.name || policy.returnPolicyId),
-      })),
+    returns: rows(results[2], "returnPolicies", "returnPolicyId"),
     locations: (results[3].json?.locations ?? [])
       .filter((x: any) => x.merchantLocationStatus === "ENABLED")
       .map((x: any) => ({
@@ -950,16 +965,17 @@ export async function fetchAccountOptions(
 // ── The full publish flow for one item ───────────────────────────────────────
 
 export interface PublishInput {
+  // Server-owned evidence: recorded only after eBay confirmed this SKU absent,
+  // before the first inventory PUT (whose response could be lost).
+  inventoryClaimedSku?: string | null;
+  onInventoryClaimed?: () => Promise<void>;
   shipping?: import("@/lib/validation").ShippingSelection;
   review?: { categoryId: string; expiresAt: number; signature: string };
   expectedPhotoCount?: number;
   sku: string;
   listing: ListingResult;
-  // Base64 photos to upload to eBay in this request (legacy single-request
-  // flow — the whole payload counts against Vercel's 4.5 MB body limit).
-  images?: { mediaType: string; data: string }[];
-  // eBay-hosted photo URLs from /api/ebay/upload-photos. The preferred flow:
-  // photos ship in small batches beforehand, so the publish body stays tiny.
+  // eBay-hosted photo URLs, uploaded ahead of the publish call by the
+  // post_item job (see uploadPhotos below), so the publish body stays tiny.
   imageUrls?: string[];
 }
 
@@ -991,19 +1007,12 @@ export interface PublishResult {
   // The SKU already has a LIVE eBay listing — a duplicate bin batch, not a
   // transient failure. The client uses this to avoid clobbering the earlier item.
   alreadyListed?: boolean;
+  // An existing draft without this item's persisted inventory claim.
+  skuConflict?: boolean;
   // Non-fatal quality problems (e.g. eBay's aspect schema couldn't be
   // retrieved, so the listing published with generic specifics). Surfaced in
   // the UI so degraded listings stop failing silently.
   warnings?: string[];
-}
-
-// EBAY_STRICT_QUALITY=1 turns quality warnings into publish failures: better a
-// stopped listing than one that quietly published without searchable specifics.
-function strictQualityMode(): boolean {
-  return (
-    process.env.EBAY_STRICT_QUALITY === "1" ||
-    /^true$/i.test(process.env.EBAY_STRICT_QUALITY || "")
-  );
 }
 
 const CL = { "Content-Language": "en-US" };
@@ -1022,8 +1031,9 @@ async function findPublishedOffer(
   );
   if (!r.ok) {
     if (r.status === 404 || errorIds(r).includes(25713)) return null;
-    throw new Error(
+    throw ebayResponseError(
       "Could not verify whether this SKU is already live. Nothing was overwritten; retry later.",
+      r,
     );
   }
   for (const o of r.json?.offers ?? []) {
@@ -1039,9 +1049,9 @@ async function findPublishedOffer(
 
 // Upload photos with limited concurrency, preserving order. Sequential uploads
 // were the slowest part of a publish (12 photos ≈ up to a minute on their own)
-// and pushed long batches into Vercel's function timeout.
-// Exported for /api/ebay/upload-photos, which runs this over small client-side
-// batches so the publish request itself carries URLs instead of photo bytes.
+// and pushed long batches into the platform's timeout.
+// Called from the post_item job (lib/server/jobs/post-item.ts) in small
+// batches, so the publish request itself carries URLs instead of photo bytes.
 export async function uploadPhotos(
   accessToken: string,
   images: { mediaType: string; data: string }[],
@@ -1075,6 +1085,19 @@ export async function publishListing(
   input: PublishInput,
 ): Promise<PublishResult> {
   const sku = skuSchema.parse(input.sku);
+  // First, before any validation: a retry after a publish that did go live
+  // (its reply lost, or the job interrupted) must be recognized as live even
+  // if the draft would no longer pass the checks below.
+  const existing = await findPublishedOffer(accessToken, sku);
+  if (existing)
+    return {
+      success: false,
+      sku,
+      alreadyListed: true,
+      ...existing,
+      error:
+        "This SKU is already live. Open the existing listing to confirm the previous attempt before posting again.",
+    };
   const listing = parseListing(input.listing);
   const shipping = shippingSchema.parse(input.shipping);
   const catId = listing.category_id || "";
@@ -1119,7 +1142,7 @@ export async function publishListing(
     );
   if (!check(options.returns, shipping.returnPolicyId))
     throw new Error(
-      "Choose an existing eBay return policy that accepts returns. Reload policies and select it again.",
+      "Choose an existing eBay return policy. Reload policies and select it again.",
     );
   const condition = listing.ebay_condition || "";
   if (![...accepted].some((id) => CONDITION_ID_ENUM[id] === condition))
@@ -1131,16 +1154,6 @@ export async function publishListing(
   );
   const issues = validateAspects(aspects, meta);
   if (issues.length) throw new Error(issues.join("; "));
-  const existing = await findPublishedOffer(accessToken, sku);
-  if (existing)
-    return {
-      success: false,
-      sku,
-      alreadyListed: true,
-      ...existing,
-      error:
-        "This SKU is already live. Open the existing listing to confirm the previous attempt before posting again.",
-    };
   const identifiers = extractProductIdentifiers(listing),
     brand = realBrand(listing);
   const inventoryItem = {
@@ -1182,7 +1195,7 @@ export async function publishListing(
     sku,
     marketplaceId: EBAY_MARKETPLACE_ID,
     format: "FIXED_PRICE",
-    listingDescription: listing.description,
+    listingDescription: descriptionToHtml(listing.description),
     pricingSummary: {
       price: { value: price.toFixed(2), currency: EBAY_CURRENCY },
     },
@@ -1196,24 +1209,27 @@ export async function publishListing(
     },
     includeCatalogProductDetails: false,
   };
-  const prior = await ebayRequest(
-    accessToken,
-    "GET",
-    EBAY_INV_BASE + "/inventory_item/" + encodeURIComponent(sku),
-  );
-  if (!prior.ok && prior.status !== 404 && !errorIds(prior).includes(25713))
-    throw new Error("Could not verify the inventory SKU before writing.");
-  if (prior.ok) {
-    const p = prior.json;
-    // A retry may reuse exactly this item; a conflicting SKU must never be overwritten.
-    if (
-      p?.product?.title !== inventoryItem.product.title ||
-      p?.product?.description !== inventoryItem.product.description ||
-      JSON.stringify(p?.product?.imageUrls) !== JSON.stringify(photoUrls)
-    )
-      throw new Error(
-        "This SKU already contains a different draft. Choose a unique SKU before posting this item.",
+  // A local SKU allocation says nothing about inventory created on eBay by
+  // another app or after our last database backup. Check before replacing it.
+  // Only a persisted claim from THIS item's earlier absent check permits an
+  // update; a generic publication-attempt marker is not ownership evidence.
+  if (input.inventoryClaimedSku !== sku) {
+    const inventory = await ebayRequest(
+      accessToken, "GET", EBAY_INV_BASE + "/inventory_item/" + encodeURIComponent(sku),
+    );
+    if (inventory.ok)
+      return {
+        success: false, sku, skuConflict: true,
+        error: `An inventory item with SKU ${sku} already exists on eBay, and this app cannot verify that it belongs to this item. Nothing was overwritten — check the draft on eBay.`,
+      };
+    // eBay also reports a missing SKU as HTTP 400 / error 25702.
+    const missing = inventory.status === 404 ||
+      (inventory.status === 400 && errorIds(inventory).includes(25702));
+    if (!missing || isTransientEbayError(inventory))
+      throw ebayResponseError(
+        "Could not verify whether this SKU is unused. Nothing was overwritten; retry later.", inventory,
       );
+    await input.onInventoryClaimed?.();
   }
   const r = await withTransientRetry(
     () =>
@@ -1227,14 +1243,7 @@ export async function publishListing(
     sku,
   );
   if (!r.ok)
-    return {
-      success: false,
-      sku,
-      error: publishErrorMessage(
-        "Inventory item rejected; review the draft",
-        r,
-      ),
-    };
+    return publishFailure(sku, "Inventory item rejected; review the draft", r);
   // Reconcile existing unpublished offers before creating. Do not blindly retry POST.
   const offers = await ebayRequest(
     accessToken,
@@ -1246,8 +1255,9 @@ export async function publishListing(
       EBAY_MARKETPLACE_ID,
   );
   if (!offers.ok && offers.status !== 404 && !errorIds(offers).includes(25713))
-    throw new Error(
+    throw ebayResponseError(
       "Could not confirm the existing offer state. Retry to reconcile before creating an offer.",
+      offers,
     );
   const previous = (offers.json?.offers ?? []).find(
     (o: any) => o.status !== "PUBLISHED" && o.format === "FIXED_PRICE",
@@ -1265,11 +1275,7 @@ export async function publishListing(
         extraHeaders: CL,
       });
   if (!offerResp.ok)
-    return {
-      success: false,
-      sku,
-      error: publishErrorMessage("Offer rejected; review the draft", offerResp),
-    };
+    return publishFailure(sku, "Offer rejected; review the draft", offerResp);
   offerId = offerId || offerResp.json?.offerId;
   if (!offerId)
     throw new Error(
@@ -1297,13 +1303,5 @@ export async function publishListing(
     };
   const live = await findPublishedOffer(accessToken, sku);
   if (live) return { success: true, sku, ...live };
-  return {
-    success: false,
-    sku,
-    offerId,
-    error: publishErrorMessage(
-      "Publication rejected; the reviewed facts were preserved",
-      published,
-    ),
-  };
+  return publishFailure(sku, "Publication rejected; the reviewed facts were preserved", published, offerId);
 }

@@ -1,16 +1,9 @@
 // Exact model IDs prevent browser requests from selecting arbitrary billed models.
-// Deployment owners can override this list with ANTHROPIC_ALLOWED_MODELS.
-const DEFAULT_MODELS = [
-  "claude-opus-4-8",
-  "claude-opus-4-7",
-  "claude-opus-4-6",
-  "claude-sonnet-4-6",
-  "claude-haiku-4-5",
-  "claude-haiku-4-5-20251001",
-];
+// Deployment owners can override this list with OPENAI_ALLOWED_MODELS.
+const DEFAULT_MODELS = ["gpt-6-astra", "gpt-6-sol", "gpt-6-luna"];
 const allowedModels = () =>
   new Set(
-    (process.env.ANTHROPIC_ALLOWED_MODELS || DEFAULT_MODELS.join(","))
+    (process.env.OPENAI_ALLOWED_MODELS || DEFAULT_MODELS.join(","))
       .split(",")
       .map((s) => s.trim()),
   );

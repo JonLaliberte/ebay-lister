@@ -1,12 +1,12 @@
 // eBay API constants + credential loading for the web app.
 //
 // Phase 2 uses a SEPARATE eBay keyset from the Python lister (so the two never
-// interfere). These come from environment variables set in Vercel:
+// interfere). These come from environment variables (.env.local, or .env.production on the server):
 //   EBAY_CLIENT_ID      — the App ID (Client ID)
 //   EBAY_CLIENT_SECRET  — the Cert ID (Client Secret)
 //   EBAY_RU_NAME        — the RuName, whose "auth accepted URL" in the eBay
 //                         developer portal must point at this app's callback
-//                         (e.g. https://your-app.vercel.app/api/ebay/callback)
+//                         (e.g. https://lister.example.com/api/ebay/callback)
 //   SESSION_SECRET      — random string used to encrypt the stored eBay token
 //
 // Optional marketplace overrides (defaults are the US site). Set all three
@@ -24,6 +24,20 @@ export const EBAY_TRADING = "https://api.ebay.com/ws/api.dll";
 export const EBAY_MARKETPLACE_ID = process.env.EBAY_MARKETPLACE_ID || "EBAY_US";
 export const EBAY_CATEGORY_TREE_ID = process.env.EBAY_CATEGORY_TREE_ID || "0";
 export const EBAY_CURRENCY = process.env.EBAY_CURRENCY || "USD";
+
+// The eBay website of each marketplace SoldComps covers; other marketplaces
+// have no entry, so their sold-price checks stay off.
+const EBAY_SITES: Record<string, string> = {
+  EBAY_US: "ebay.com",
+  EBAY_GB: "ebay.co.uk",
+  EBAY_DE: "ebay.de",
+  EBAY_FR: "ebay.fr",
+  EBAY_IT: "ebay.it",
+  EBAY_ES: "ebay.es",
+  EBAY_CA: "ebay.ca",
+  EBAY_AU: "ebay.com.au",
+};
+export const EBAY_SITE: string | undefined = EBAY_SITES[EBAY_MARKETPLACE_ID];
 
 export const EBAY_SCOPES = [
   "https://api.ebay.com/oauth/api_scope",

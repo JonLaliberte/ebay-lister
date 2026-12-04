@@ -2,11 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { rateLimitRequest } from "@/lib/api-guard";
 import { exchangeCode } from "@/lib/ebay/oauth";
 import {
-  EBAY_COOKIE,
-  EBAY_COOKIE_MAX_AGE,
   EBAY_STATE_COOKIE,
   connectionFromToken,
-  sealConnection,
+  saveConnection,
 } from "@/lib/ebay/session";
 
 export const dynamic = "force-dynamic";
@@ -18,8 +16,8 @@ function appUrl(req: NextRequest, path: string): URL {
 }
 
 // eBay redirects the user back here with ?code=... after they consent.
-// Must stay reachable without the access code (it's a browser redirect from
-// eBay), so it is protected by the state cookie below plus the rate limiter.
+// It's a browser redirect from eBay, so it is protected by the state cookie
+// below plus the rate limiter.
 export async function GET(req: NextRequest) {
   const limited = rateLimitRequest(req);
   if (limited) return limited;
@@ -29,10 +27,10 @@ export async function GET(req: NextRequest) {
   const expectedState = req.cookies.get(EBAY_STATE_COOKIE)?.value;
 
   if (!code) {
-    return NextResponse.redirect(appUrl(req, "/?ebay=error&msg=No+authorization+code"));
+    return NextResponse.redirect(appUrl(req, "/settings?ebay=error&msg=No+authorization+code"));
   }
   if (!state || !expectedState || state !== expectedState) {
-    return NextResponse.redirect(appUrl(req, "/?ebay=error&msg=State+mismatch"));
+    return NextResponse.redirect(appUrl(req, "/settings?ebay=error&msg=State+mismatch"));
   }
 
   try {
@@ -40,21 +38,14 @@ export async function GET(req: NextRequest) {
     if (!token.refresh_token) {
       throw new Error("eBay did not return a refresh token.");
     }
-    const sealed = await sealConnection(
+    await saveConnection(
       connectionFromToken(token.refresh_token, token.refresh_token_expires_in)
     );
-    const res = NextResponse.redirect(appUrl(req, "/?ebay=connected"));
-    res.cookies.set(EBAY_COOKIE, sealed, {
-      httpOnly: true,
-      secure: true,
-      sameSite: "lax",
-      path: "/",
-      maxAge: EBAY_COOKIE_MAX_AGE,
-    });
+    const res = NextResponse.redirect(appUrl(req, "/settings?ebay=connected"));
     res.cookies.delete(EBAY_STATE_COOKIE);
     return res;
   } catch (e) {
     const msg = encodeURIComponent((e as Error).message);
-    return NextResponse.redirect(appUrl(req, `/?ebay=error&msg=${msg}`));
+    return NextResponse.redirect(appUrl(req, `/settings?ebay=error&msg=${msg}`));
   }
 }

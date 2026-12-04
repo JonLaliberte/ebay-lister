@@ -1,12 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { exchangeCode } from "@/lib/ebay/oauth";
 import { guardApiRequest } from "@/lib/api-guard";
-import {
-  EBAY_COOKIE,
-  EBAY_COOKIE_MAX_AGE,
-  connectionFromToken,
-  sealConnection,
-} from "@/lib/ebay/session";
+import { connectionFromToken, saveConnection } from "@/lib/ebay/session";
 
 export const dynamic = "force-dynamic";
 
@@ -56,18 +51,10 @@ export async function POST(req: NextRequest) {
     if (!token.refresh_token) {
       throw new Error("eBay didn't return a refresh token (the code may have expired — try again).");
     }
-    const sealed = await sealConnection(
+    await saveConnection(
       connectionFromToken(token.refresh_token, token.refresh_token_expires_in)
     );
-    const res = NextResponse.json({ ok: true });
-    res.cookies.set(EBAY_COOKIE, sealed, {
-      httpOnly: true,
-      secure: true,
-      sameSite: "lax",
-      path: "/",
-      maxAge: EBAY_COOKIE_MAX_AGE,
-    });
-    return res;
+    return NextResponse.json({ ok: true });
   } catch (e) {
     return NextResponse.json(
       { ok: false, error: (e as Error).message },
