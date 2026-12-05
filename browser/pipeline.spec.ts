@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import sharp from "sharp";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import type { ItemView, ListingResult, ServerState } from "../lib/types";
-import { ACCESS_CODE } from "./auth";
+import { ACCESS_CODE } from "../playwright.config";
 
 // Runs against the real server (playwright.config.ts) with OpenAI and eBay
 // faked by lib/server/fake-providers.ts: every two photos become one item named

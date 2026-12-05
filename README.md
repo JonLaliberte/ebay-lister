@@ -5,6 +5,30 @@ server. Upload photos from your phone or laptop and walk away: the server sorts
 them into items, writes and prepares each listing, checks prices, and waits for
 you to review and post. Every device shows the same live state.
 
+## About this fork
+
+This is an independent fork of
+[hahm-ebay-lister](https://github.com/ashnicholes-droid/hahm-ebay-lister) by
+Ashley Nicholes (Hustle at Home Mom), the original author. It is not affiliated
+with or supported by her. The [LICENSE](LICENSE) (FSL-1.1-MIT) still applies.
+
+It branched from upstream in September 2026 and does not include upstream's
+later changes. The main differences:
+
+- OpenAI instead of Anthropic.
+- A self-hosted server pipeline (MariaDB job queue, Docker Compose) instead of
+  Supabase, Inngest and Vercel.
+- Access-code login.
+- HTML listing descriptions.
+- A Poshmark/Depop cross-listing panel.
+- Listings, listing detail and settings screens.
+- Rewrites with seller instructions, locked fields and price comps.
+- SoldComps sold-price checks.
+- Seller voice and private defect flags.
+- Adding photos to an existing listing.
+- No-returns policies.
+- A default shipping origin.
+
 ---
 
 ## Using the app

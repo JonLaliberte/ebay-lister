@@ -1,7 +1,6 @@
 import os from "node:os";
 import path from "node:path";
 import { defineConfig, devices } from "@playwright/test";
-import { ACCESS_CODE, AUTH_STATE } from "./browser/auth";
 
 // The browser suite runs the built server (`npm run build` first) with OpenAI
 // and eBay replaced by deterministic fakes (lib/server/fake-providers.ts).
@@ -11,6 +10,10 @@ import { ACCESS_CODE, AUTH_STATE } from "./browser/auth";
 const databaseUrl = process.env.E2E_DATABASE_URL ?? "mysql://root:lister@127.0.0.1:3307/lister_e2e";
 const dataDir = path.join(os.tmpdir(), "lister-e2e-data");
 const port = 3190;
+// Shared with browser/auth.setup.ts and the specs. Defined here, not under
+// browser/, because the Docker build type-checks this file without browser/.
+export const ACCESS_CODE = "browser-test-access-code";
+export const AUTH_STATE = path.join(os.tmpdir(), "lister-e2e-auth.json");
 
 export default defineConfig({
   testDir: "./browser",

@@ -1,5 +1,5 @@
 import { expect, test as setup } from "@playwright/test";
-import { ACCESS_CODE, AUTH_STATE } from "./auth";
+import { ACCESS_CODE, AUTH_STATE } from "../playwright.config";
 
 // Signs in once through the real form; every test starts with that cookie.
 setup("sign in with the access code", async ({ page }) => {
