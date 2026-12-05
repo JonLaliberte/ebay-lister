@@ -3,6 +3,7 @@ import { acceptedPhotoFact, isEstimate } from "@/lib/photo-facts";
 import { AI_LISTING_SCHEMA } from "@/lib/ai-schema";
 import {
   parseListing,
+  boundModelListing,
   imagesSchema,
   validationMessage,
 } from "@/lib/validation";
@@ -220,7 +221,7 @@ async function handle(input: unknown) {
         const supported = specifics.filter((s) =>
           acceptedPhotoFact(s, imageBlocks.length),
         );
-        const listing = parseListing({
+        const listing = parseListing(boundModelListing({
           ...raw,
           review_flags: Array.isArray(raw.review_flags)
             ? raw.review_flags
@@ -231,7 +232,7 @@ async function handle(input: unknown) {
           item_specifics: Object.fromEntries(
             supported.map((s: any) => [s.name, s.value]),
           ),
-        });
+        }));
         listing.description = cleanGeneratedDescription(listing.description);
         applyWriterConditionDefault(listing);
         listing.package = packageFromLabel(

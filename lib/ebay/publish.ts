@@ -13,7 +13,7 @@ import {
   EBAY_CURRENCY,
   EBAY_INV_BASE,
   EBAY_MARKETPLACE_ID,
-  EBAY_TRADING,
+  EBAY_MEDIA_BASE,
 } from "./config";
 import {
   suggestLeafCategories,
@@ -29,6 +29,7 @@ import {
   canonicalizeAspectKeys,
   enforceCardinality,
   sanitizeNumericAspects,
+  snapStandardSizes,
 } from "./aspects";
 import { fillRecommendedAspects } from "./aspectFill";
 import { applyShoeSize } from "./shoe-size";
@@ -126,6 +127,7 @@ const CONDITION_ALIASES: Record<string, string> = {
   NEW_WITHOUT_TAGS: "NEW_NO_TAGS",
   NEW_WITHOUT_BOX: "NEW_NO_TAGS",
   NEW_NO_TAGS: "NEW_NO_TAGS",
+  NEW_WITH_DEFECTS: "NEW_WITH_DEFECTS",
   NEW_OTHER: "NEW_NO_TAGS",
   OPEN_BOX: "NEW_NO_TAGS",
   LIKE_NEW: "EXCELLENT",
@@ -390,6 +392,7 @@ function conditionIdsForGrade(
   if (grade === "FOR_PARTS_OR_NOT_WORKING") id = 7000;
   else if (grade === "NEW_WITH_TAGS") id = 1000;
   else if (grade === "NEW_NO_TAGS") id = 1500;
+  else if (grade === "NEW_WITH_DEFECTS") id = 1750;
   else if (isApparelConditionPolicy(acceptedIds))
     id = (
       { EXCELLENT: 2990, VERY_GOOD: 3000, GOOD: 3000, FAIR: 3010 } as Record<
@@ -560,6 +563,9 @@ export function reconcileAspects(
 ): void {
   canonicalizeAspectKeys(aspects, meta);
   applyShoeSize(aspects, meta, cleanSize(listing.size), catKey);
+  // Snap sizes first ("Medium" → "M"): the loop below drops any value not on
+  // eBay's list.
+  snapStandardSizes(aspects, meta);
   // Missing facts stay missing. Legal values are not evidence.
   for (const a of meta) {
     const values = aspects[a.name];
@@ -636,6 +642,8 @@ async function withTransientRetry(
 const EBAY_ERROR_HINTS: Record<number, string> = {
   25001:
     "This is a temporary glitch on eBay's side (we already retried automatically). Wait a minute and hit Post again — the listing data itself is fine.",
+  25129:
+    "eBay only accepts its own standard values for this size field now. Open the listing, pick a size from the dropdown (or clear it if it's optional), and post again.",
   25019:
     "eBay rejected the listing's content — usually a restricted or trademarked word in the title/description, or the item is already listed. Edit the title/description and try again.",
 };
@@ -857,48 +865,62 @@ function updateOfferBody(
   );
 }
 
-// ── Photo upload to eBay Picture Services (Trading API, XML) ──────────────────
+// ── Photo upload to eBay Picture Services (Media API) ─────────────────────────
+// eBay retired the Trading API's UploadSiteHostedPictures on 2026-09-30 (it
+// now 404s); the Media API's createImageFromFile replaces it. It needs the
+// sell.inventory scope, which the app's OAuth consent already includes.
+
+interface PhotoUpload {
+  url?: string;
+  error?: string;
+}
 
 async function uploadPhoto(
   accessToken: string,
   base64: string,
   mediaType: string,
   name: string,
-): Promise<string | null> {
-  const xml = `<?xml version="1.0" encoding="utf-8"?>
-<UploadSiteHostedPicturesRequest xmlns="urn:ebay:apis:eBLBaseComponents">
-  <PictureName>${name.slice(0, 50)}</PictureName>
-  <PictureUploadPolicy>ClearAndNew</PictureUploadPolicy>
-</UploadSiteHostedPicturesRequest>`;
-
+): Promise<PhotoUpload> {
   const data = base64.includes(",") ? base64.split(",")[1] : base64;
   const bytes = Buffer.from(data, "base64");
   const form = new FormData();
-  form.append(
-    "XML Payload",
-    new Blob([xml], { type: "text/xml;charset=utf-8" }),
-    "payload.xml",
-  );
-  form.append(
-    "image",
-    new Blob([new Uint8Array(bytes)], { type: mediaType }),
-    name,
-  );
-
-  const resp = await boundedFetch(EBAY_TRADING, {
+  form.append("image", new Blob([new Uint8Array(bytes)], { type: mediaType }), name);
+  // fetch sets the multipart Content-Type (with its boundary) from the FormData.
+  const auth = { Authorization: `Bearer ${accessToken}` };
+  const resp = await boundedFetch(`${EBAY_MEDIA_BASE}/image/create_image_from_file`, {
     method: "POST",
-    headers: {
-      "X-EBAY-API-SITEID": "0",
-      "X-EBAY-API-COMPATIBILITY-LEVEL": "967",
-      "X-EBAY-API-CALL-NAME": "UploadSiteHostedPictures",
-      "X-EBAY-API-IAF-TOKEN": accessToken,
-    },
+    headers: auth,
     body: form,
   });
-  const text = await resp.text();
-  if (!resp.ok) throw ebayResponseError(`eBay photo upload failed (${resp.status}).`, resp);
-  const m = text.match(/<FullURL>([^<]+)<\/FullURL>/);
-  return m ? m[1] : null;
+  if (resp.status !== 201) return mediaFailure(resp);
+  const created = (await resp.json().catch(() => ({}))) as { imageUrl?: string };
+  if (created.imageUrl) return { url: created.imageUrl };
+  // The body can omit the URL; the Location header points at getImage.
+  const location = resp.headers.get("Location");
+  if (!location) return { error: "eBay did not return the uploaded photo's location." };
+  const image = await boundedFetch(location, { headers: auth });
+  if (!image.ok) return mediaFailure(image);
+  const details = (await image.json().catch(() => ({}))) as { imageUrl?: string };
+  return details.imageUrl
+    ? { url: details.imageUrl }
+    : { error: "eBay did not return the uploaded photo's URL." };
+}
+
+// Keep eBay's reason so the seller (and the logs) can see why it failed. A
+// rate limit or eBay outage throws, so the post job retries it later instead
+// of spending one of the item's attempts.
+async function mediaFailure(resp: Response): Promise<PhotoUpload> {
+  const json = (await resp.json().catch(() => null)) as {
+    errors?: { errorId?: number; message?: string; longMessage?: string }[];
+  } | null;
+  const e = json?.errors?.[0];
+  const message = e?.longMessage || e?.message;
+  const error = message
+    ? `eBay error${e?.errorId ? ` ${e.errorId}` : ""}: ${message}`
+    : `eBay returned HTTP ${resp.status}.`;
+  if (isTransientEbayError({ ok: false, status: resp.status, json, text: "" }))
+    throw ebayResponseError(`eBay photo upload failed: ${error}`, { status: resp.status, json });
+  return { error };
 }
 
 // ── Policies & location ──────────────────────────────────────────────────────
@@ -1060,24 +1082,37 @@ export async function uploadPhotos(
   // across batches instead of restarting at 1 in each.
   nameOffset = 0,
 ): Promise<string[]> {
-  const results: (string | null)[] = new Array(images.length).fill(null);
+  const results: PhotoUpload[] = new Array(images.length).fill({});
   let cursor = 0;
   const workers = Array.from(
     { length: Math.min(4, images.length) },
     async () => {
       while (cursor < images.length) {
         const i = cursor++;
-        results[i] = await uploadPhoto(
-          accessToken,
-          images[i].data,
-          images[i].mediaType,
-          `${sku}-${nameOffset + i + 1}.jpg`,
-        );
+        const name = `${sku}-${nameOffset + i + 1}.jpg`;
+        const upload = () =>
+          uploadPhoto(accessToken, images[i].data, images[i].mediaType, name);
+        // One quick retry when eBay has a blip (429/5xx or a dropped
+        // connection). A rejection is final, so its reason is kept. A blip on
+        // the retry throws, and the job retries later.
+        let r: PhotoUpload;
+        try {
+          r = await upload();
+        } catch {
+          r = await upload();
+        }
+        if (!r.url) console.error(`[ebay/upload-photos] ${name} failed: ${r.error}`);
+        results[i] = r;
       }
     },
   );
   await Promise.all(workers);
-  return results.filter((u): u is string => Boolean(u));
+  const errors = [...new Set(results.flatMap((r) => (r.url ? [] : [r.error ?? "Unknown error."])))];
+  if (errors.length)
+    throw new Error(
+      `Some photos failed to upload to eBay. Nothing was published. ${errors.join(" ")}`,
+    );
+  return results.map((r) => r.url!);
 }
 
 export async function publishListing(
@@ -1152,6 +1187,12 @@ export async function publishListing(
       .filter(([, v]) => v.trim())
       .map(([k, v]) => [k, v.split(" | ").map((x) => x.trim())]),
   );
+  // Drafts prepared before eBay locked size specifics to its standard values
+  // may still carry a custom one ("UK 7"); snap it, or drop it if optional.
+  for (const name of snapStandardSizes(aspects, meta))
+    console.warn(
+      `[ebay/publish] sku=${sku} dropped "${name}": not one of eBay's standard values`,
+    );
   const issues = validateAspects(aspects, meta);
   if (issues.length) throw new Error(issues.join("; "));
   const identifiers = extractProductIdentifiers(listing),

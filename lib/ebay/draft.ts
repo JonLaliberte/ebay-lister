@@ -1,5 +1,5 @@
 import type { AspectMeta } from "./taxonomy";
-import { isPlaceholderValue } from "./aspects";
+import { isPlaceholderValue, isStandardSizeAspect, snapStandardSizes } from "./aspects";
 // Validation never alters the reviewed values. Formatting/enrichment happens earlier.
 export function validateAspects(
   aspects: Record<string, string[]>,
@@ -7,6 +7,12 @@ export function validateAspects(
 ): string[] {
   const issues: string[] = [];
   const byName = new Map(meta.map((a) => [a.name, a]));
+  // Publication snaps sizes onto eBay's list ("UK 7" → "7"), so a size that
+  // snaps is not an issue; check the snapped copy.
+  const snapped = Object.fromEntries(
+    Object.entries(aspects).map(([k, v]) => [k, [...v]]),
+  );
+  snapStandardSizes(snapped, meta);
   for (const a of meta) {
     const vals = (aspects[a.name] ?? []).filter((v) => !isPlaceholderValue(v));
     if (a.required && !vals.length) issues.push(`Enter ${a.name}`);
@@ -19,7 +25,13 @@ export function validateAspects(
       issues.push(`${key} is too long`);
     if (a?.cardinality === "SINGLE" && vals.length > 1)
       issues.push(`Choose one ${key}`);
-    if (a?.mode === "SELECTION_ONLY" && vals.some((v) => !a.values.includes(v)))
+    if (
+      a &&
+      (a.mode === "SELECTION_ONLY"
+        ? vals.some((v) => !a.values.includes(v))
+        : isStandardSizeAspect(a, meta) &&
+          (snapped[key] ?? []).some((v) => !a.values.includes(v)))
+    )
       issues.push(`Choose an allowed value for ${key}`);
     if (
       a?.dataType === "NUMBER" &&

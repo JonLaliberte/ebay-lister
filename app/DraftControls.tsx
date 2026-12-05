@@ -10,6 +10,7 @@ import { clientIssues } from "@/lib/item-filters";
 import { evidencePhotoNumbers } from "@/lib/photo-evidence";
 import { specificLock } from "@/lib/listing-locks";
 import { LockToggle } from "@/app/LockToggle";
+import { isStandardSizeAspect } from "@/lib/ebay/aspects";
 interface Props {
   group: ItemGroup;
   photoById: (id: string) => PhotoView | undefined;
@@ -199,11 +200,14 @@ export function DraftControls({
             onChange={(e) =>
               edit({
                 ebay_condition: e.target.value,
-                condition: e.target.value.startsWith("NEW")
-                  ? "NEW_WITH_TAGS"
-                  : e.target.value === "FOR_PARTS_OR_NOT_WORKING"
-                    ? "FOR_PARTS_OR_NOT_WORKING"
-                    : "GOOD",
+                condition:
+                  e.target.value === "NEW_WITH_DEFECTS"
+                    ? "NEW_WITH_DEFECTS"
+                    : e.target.value.startsWith("NEW")
+                      ? "NEW_WITH_TAGS"
+                      : e.target.value === "FOR_PARTS_OR_NOT_WORKING"
+                        ? "FOR_PARTS_OR_NOT_WORKING"
+                        : "GOOD",
               })
             }
           >
@@ -247,7 +251,9 @@ export function DraftControls({
                 </span>
               ) : null}
               {meta?.required ? " *" : ""}
-              {meta?.mode === "SELECTION_ONLY" &&
+              {meta &&
+              (meta.mode === "SELECTION_ONLY" ||
+                isStandardSizeAspect(meta, g.preparation?.aspects ?? [])) &&
               meta.cardinality !== "MULTI" ? (
                 <select
                   aria-label={name}
@@ -259,6 +265,11 @@ export function DraftControls({
                   }
                 >
                   <option value="">Unknown — leave empty</option>
+                  {specifics[name] && !meta.values.includes(specifics[name]) ? (
+                    <option value={specifics[name]}>
+                      {specifics[name]} — not accepted by eBay, pick the closest
+                    </option>
+                  ) : null}
                   {meta.values.map((v) => (
                     <option key={v}>{v}</option>
                   ))}

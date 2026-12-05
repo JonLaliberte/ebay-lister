@@ -20,7 +20,7 @@ export function useTestDatabase(): void {
     process.env.DATABASE_URL = url.toString();
     const { runMigrations } = await import("@/lib/server/migrate");
     await runMigrations();
-  });
+  }, 30_000); // Creating and migrating a database can outlast Vitest's 10 s default on a busy shared CI runner.
   afterAll(async () => {
     await admin?.query(`DROP DATABASE IF EXISTS \`${name}\``);
     await admin?.end();

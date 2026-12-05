@@ -32,6 +32,7 @@ import {
   uploadsNeedingReview,
 } from "@/lib/item-filters";
 import { isEditable } from "@/lib/item-stage";
+import { syncShoeSizeSpecifics } from "@/lib/ebay/shoe-size";
 import { rewriteInputs, sameRewriteInputs } from "@/lib/rewrite-inputs";
 import { applyShippingDefaults } from "@/lib/shipping-defaults";
 import { uploadRunner } from "@/lib/upload-runner";
@@ -378,7 +379,16 @@ export function ListerProvider({ children }: { children: ReactNode }) {
         ...patch,
         ...(patch.size !== undefined
           ? {
-              item_specifics: { ...item.listing.item_specifics, Size: patch.size },
+              // Shoe categories: US Shoe Size / Shoe Width follow the edited
+              // size (EU/UK converted to US).
+              item_specifics: syncShoeSizeSpecifics(
+                {
+                  ...item.listing,
+                  size: patch.size,
+                  item_specifics: { ...item.listing.item_specifics, Size: patch.size },
+                },
+                item.preparation?.aspects ?? [],
+              ),
               evidence: {},
               evidencePhotoIds: {},
             }
