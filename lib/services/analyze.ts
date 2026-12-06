@@ -1,4 +1,4 @@
-import { cleanGeneratedDescription } from "@/lib/description";
+import { cleanGeneratedDescription, stripCitationsDeep } from "@/lib/description";
 import { acceptedPhotoFact, isEstimate } from "@/lib/photo-facts";
 import { AI_LISTING_SCHEMA } from "@/lib/ai-schema";
 import {
@@ -46,7 +46,14 @@ const ANALYZE_TIME_BUDGET_MS = 250_000;
 // stalled call would eat the whole function budget. SDK-internal retries stay
 // off — the loops below are the single retry layer.
 const ROUTER_TIMEOUT_MS = 20_000;
-const ANALYSIS_CALL_TIMEOUT_MS = 120_000;
+const ANALYSIS_CALL_TIMEOUT_MS = 150_000;
+// OpenAI's hosted web search lets the writer look up a visible model or part
+// number (maker, uses, compatibility). Each search is billed per call, so cap
+// how many one analysis may run.
+const ANALYSIS_TOOLS: OpenAI.Responses.Tool[] = [
+  { type: "web_search", search_context_size: "low" },
+];
+const MAX_WEB_SEARCHES = 3;
 // Don't bother starting a call with less budget than this left.
 const MIN_CALL_MS = 5_000;
 
@@ -198,6 +205,9 @@ async function handle(input: unknown) {
             // same-profile requests routed to the same cache.
             instructions: systemPrompt,
             prompt_cache_key: `analysis-${profile}`,
+            tools: ANALYSIS_TOOLS,
+            // A documented API field the pinned SDK's types predate.
+            ...({ max_tool_calls: MAX_WEB_SEARCHES } as object),
             input: [
               {
                 role: "user",
@@ -216,7 +226,9 @@ async function handle(input: unknown) {
             maxRetries: 0,
           },
         );
-        const raw = parseModelJson<Record<string, unknown>>(outputText(resp));
+        const raw = stripCitationsDeep(
+          parseModelJson<Record<string, unknown>>(outputText(resp)),
+        );
         const specifics = Array.isArray(raw.specifics) ? raw.specifics : [];
         const supported = specifics.filter((s) =>
           acceptedPhotoFact(s, imageBlocks.length),

@@ -39,6 +39,24 @@ describe("usage sink", () => {
     expect(rows[0].estimatedUsd).toBeCloseTo(0.00382, 8);
   });
 
+  it("adds the per-call price of each web search", async () => {
+    const rows: AiUsage[] = [];
+    setUsageSink((r) => rows.push(r));
+    await measuredMessage(
+      "analysis",
+      client(async () => ({
+        model: "gpt-6-sol",
+        status: "completed",
+        output_text: "ok",
+        output: [{ type: "web_search_call" }, { type: "web_search_call" }, { type: "message" }],
+        usage: { input_tokens: 1000, output_tokens: 200 },
+      })),
+      { model: "gpt-6-sol", input: "hi" },
+    );
+    // (1000 × $2 + 200 × $10) per million tokens + 2 × $0.01
+    expect(rows[0].estimatedUsd).toBeCloseTo(0.024, 8);
+  });
+
   it("reports failed calls too", async () => {
     const rows: AiUsage[] = [];
     setUsageSink((r) => rows.push(r));

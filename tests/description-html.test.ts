@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { descriptionToHtml } from "@/lib/description";
+import { descriptionToHtml, stripCitations, stripCitationsDeep } from "@/lib/description";
 
 describe("descriptionToHtml", () => {
   it("splits paragraphs on blank lines and keeps single line breaks", () => {
@@ -25,5 +25,28 @@ describe("descriptionToHtml", () => {
   it("normalizes CRLF and returns empty for blank input", () => {
     expect(descriptionToHtml("a\r\nb")).toBe("<p>a<br>b</p>");
     expect(descriptionToHtml("  \n\n ")).toBe("");
+  });
+});
+
+describe("stripCitations", () => {
+  it("removes web-search citations and links from listing text", () => {
+    expect(
+      stripCitations(
+        "Pairs with a DXR-8 parent monitor. ([documents.cdn.ifixit.com](https://documents.cdn.ifixit.com/x.pdf?utm_source=openai#page=1)) It has night vision.",
+      ),
+    ).toBe("Pairs with a DXR-8 parent monitor. It has night vision.");
+    expect(stripCitations("See [the manual](https://a.example/m) online")).toBe(
+      "See the manual online",
+    );
+    expect(stripCitations("Infrared night vision ([infantoptics.com](https://www.infantoptic")).toBe(
+      "Infrared night vision",
+    );
+    expect(stripCitations("Line one.\nLine two.")).toBe("Line one.\nLine two.");
+  });
+
+  it("walks nested model output", () => {
+    expect(
+      stripCitationsDeep({ a: ["x ([s](https://s/))"], b: { value: "y https://s/z" }, n: 3 }),
+    ).toEqual({ a: ["x"], b: { value: "y" }, n: 3 });
   });
 });

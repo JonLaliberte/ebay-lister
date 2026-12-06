@@ -21,6 +21,30 @@ export function cleanGeneratedDescription(description: string): string {
     );
 }
 
+// Web search makes the model cite sources inline as markdown links, e.g.
+// "([maker.com](https://maker.com/page?utm_source=openai))". Listings carry
+// no links: drop parenthesized citations, keep a bare link's text, drop URLs.
+export function stripCitations(text: string): string {
+  return text
+    .replace(/\s*\(\s*\[[^\]]*\]\([^)\s]*\)?\s*\)?/g, "")
+    .replace(/\[([^\]]*)\]\([^)\s]*\)?/g, "$1")
+    .replace(/\s*\bhttps?:\/\/\S+/g, "")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/\s+([.,;])/g, "$1")
+    .trim();
+}
+
+// Applies stripCitations to every string in the model's raw JSON.
+export function stripCitationsDeep<T>(value: T): T {
+  if (typeof value === "string") return stripCitations(value) as T;
+  if (Array.isArray(value)) return value.map(stripCitationsDeep) as T;
+  if (value && typeof value === "object")
+    return Object.fromEntries(
+      Object.entries(value).map(([k, v]) => [k, stripCitationsDeep(v)]),
+    ) as T;
+  return value;
+}
+
 function escapeHtml(s: string): string {
   return s
     .replace(/&/g, "&amp;")

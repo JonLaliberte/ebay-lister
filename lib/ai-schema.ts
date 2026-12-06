@@ -7,6 +7,8 @@ export const AI_LISTING_SCHEMA = {
   properties: {
     title: string,
     description: string,
+    purpose: string,
+    works_with: string,
     category: string,
     category_hint: string,
     brand: string,
@@ -62,6 +64,8 @@ export const AI_LISTING_SCHEMA = {
   required: [
     "title",
     "description",
+    "purpose",
+    "works_with",
     "category",
     "category_hint",
     "brand",

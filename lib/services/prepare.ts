@@ -1,5 +1,6 @@
 import { applyListingDefaults } from "@/lib/listing-defaults";
-import { categoryMatches, expectedDepartment } from "@/lib/category-selection";
+import { expectedDepartment } from "@/lib/category-selection";
+import { pickLeafCategory } from "@/lib/ebay/category-pick";
 import { NextRequest, NextResponse } from "next/server";
 import { guardApiRequest } from "@/lib/api-guard";
 import {
@@ -9,7 +10,6 @@ import {
 } from "@/lib/validation";
 import {
   categoryAspects,
-  suggestLeafCategories,
   acceptedConditionIds,
 } from "@/lib/ebay/taxonomy";
 import {
@@ -34,14 +34,8 @@ export async function prepareListing(body: any) {
             body.enrich === true ? imagesSchema.parse(body.images) : [];
           const suggestions = listing.category_id
             ? []
-            : await suggestLeafCategories(
-                `${expectedDepartment(listing)} ${listing.category_hint || ""} ${listing.title}`,
-                10,
-              );
-          const compatible = suggestions.filter((c) =>
-            categoryMatches(c, listing),
-          );
-          const id = listing.category_id || compatible[0]?.id;
+            : await pickLeafCategory(listing);
+          const id = listing.category_id || suggestions[0]?.id;
           if (!id)
             throw new Error(
               "Could not resolve a category matching this department. Review the department/category and enter the correct leaf category ID.",
@@ -113,7 +107,7 @@ export async function prepareListing(body: any) {
               categoryId: id,
               categoryName:
                 suggestions.find((c) => c.id === id)?.path || `Category ${id}`,
-              suggestions: compatible,
+              suggestions,
               aspects: meta,
               conditions,
               expiresAt,

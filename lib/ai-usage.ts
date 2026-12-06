@@ -14,6 +14,7 @@ export interface AiUsage {
   ms: number;
   ok: boolean;
   estimatedUsd?: number;
+  webSearches?: number;
 }
 const scope = new AsyncLocalStorage<AiUsage[]>();
 export async function collectUsage<T>(
@@ -49,6 +50,9 @@ export function reportUsage(row: AiUsage): void {
     );
   }
 }
+// OpenAI list price for the hosted web_search tool: $10 per 1,000 calls.
+export const WEB_SEARCH_USD = 0.01;
+
 export async function measuredMessage(
   stage: string,
   client: OpenAI,
@@ -90,12 +94,19 @@ export async function measuredMessage(
       "gpt-6-luna": [0.1, 0.5],
     };
     const rate = rates[model];
+    // Hosted web search is billed per call on top of tokens (its result
+    // tokens are already in input_tokens).
+    const searches = (r.output ?? []).filter(
+      (o) => o.type === "web_search_call",
+    ).length;
     if (rate)
       row.estimatedUsd =
         ((row.input + row.cacheWrite) * rate[0] +
           row.output * rate[1] +
           row.cacheRead * rate[0] * 0.1) /
-        1e6;
+          1e6 +
+        searches * WEB_SEARCH_USD;
+    if (searches) row.webSearches = searches;
     if (
       r.status === "incomplete" &&
       r.incomplete_details?.reason === "max_output_tokens"
