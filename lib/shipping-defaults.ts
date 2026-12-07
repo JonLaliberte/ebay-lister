@@ -29,11 +29,39 @@ export function shippingDefaultNames(env: Record<string, string | undefined> = p
 }
 
 const normalize = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "");
+// A location is named "name · zip · country"; only its name is compared.
+const optionName = (key: keyof typeof keys, name: string) =>
+  normalize(key === "locationKey" ? name.split("·")[0] : name);
+
 /**
- * Fills empty policy and location fields with the account's option whose name
- * matches the configured default (case and punctuation ignored; a location is
- * matched on its name, before the " · zip · country" suffix). Only an exact,
- * unique match fills a field, and the owner's own choices are never replaced.
+ * The account options that a configured default picks. In order, the first
+ * rule with any hit wins: same name (case and punctuation ignored), same eBay
+ * ID, then one name containing the other (e.g. "Money Back" for
+ * "Money Back#1"). A field is filled only when its rule finds exactly one.
+ */
+function defaultMatches(
+  key: keyof typeof keys,
+  name: string,
+  options: AccountOptions,
+): { id: string; name: string }[] {
+  const list = options[keys[key]];
+  const want = normalize(name);
+  if (!want) return [];
+  const same = list.filter((o) => optionName(key, o.name) === want);
+  if (same.length) return same;
+  const byId = list.filter((o) => o.id === name);
+  if (byId.length) return byId;
+  return list.filter((o) => {
+    const have = optionName(key, o.name);
+    const [short, long] = have.length < want.length ? [have, want] : [want, have];
+    return short.length >= 6 && long.includes(short);
+  });
+}
+
+/**
+ * Fills empty policy and location fields with the account's option that the
+ * configured default names (see defaultMatches). The owner's own choices are
+ * never replaced.
  */
 export function applyShippingDefaults(
   current: Partial<ShippingSelection>,
@@ -44,14 +72,50 @@ export function applyShippingDefaults(
   for (const key of Object.keys(keys) as (keyof typeof keys)[]) {
     const name = names[key];
     if (next[key] || !name) continue;
-    const matches = options[keys[key]].filter((o) =>
-      key === "locationKey"
-        ? normalize(o.name.split("·")[0]) === normalize(name)
-        : normalize(o.name) === normalize(name),
-    );
+    const matches = defaultMatches(key, name, options);
     if (matches.length === 1) next[key] = matches[0].id;
   }
   return next;
+}
+
+export const DEFAULT_LABELS: Record<keyof typeof keys, string> = {
+  fulfillmentPolicyId: "Shipping policy",
+  paymentPolicyId: "Payment policy",
+  returnPolicyId: "Return policy",
+  locationKey: "Ship-from location",
+};
+
+export interface DefaultProblem {
+  key: keyof typeof keys;
+  label: string;
+  /** The configured name. */
+  name: string;
+  /** "none": nothing on the account matches; "several": more than one does. */
+  problem: "none" | "several";
+  /** The names on the account to choose from. */
+  available: string[];
+}
+
+/** Configured defaults that fill nothing, because no option or several match. */
+export function defaultProblems(
+  options: AccountOptions,
+  names: ShippingDefaultNames = options.defaults ?? {},
+): DefaultProblem[] {
+  const out: DefaultProblem[] = [];
+  for (const key of Object.keys(keys) as (keyof typeof keys)[]) {
+    const name = names[key];
+    if (!name) continue;
+    const n = defaultMatches(key, name, options).length;
+    if (n === 1) continue;
+    out.push({
+      key,
+      label: DEFAULT_LABELS[key],
+      name,
+      problem: n ? "several" : "none",
+      available: options[keys[key]].map((o) => o.name),
+    });
+  }
+  return out;
 }
 
 // What the writer returns for a printed weight/size (lib/ai-schema.ts).

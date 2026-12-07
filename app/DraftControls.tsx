@@ -347,9 +347,9 @@ export function DraftControls({
           item.
         </p>
         <p className="note">
-          Your usual $7.95 shipping, Managed Payments, returns-accepted policy
-          and shipping origin are selected automatically when available. Change
-          any selection for this item.
+          The default policies and shipping origin set on the server are
+          selected automatically when they match one on your eBay account
+          (Settings lists any that don't). Change any selection for this item.
         </p>
         {options && options.returns.length === 0 && (
           <p className="note-error">

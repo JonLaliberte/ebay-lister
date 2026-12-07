@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyShippingDefaults, dropLabelPackage, packageFromLabel, prefillPackage, shippingDefaultNames } from "@/lib/shipping-defaults";
+import { applyShippingDefaults, defaultProblems, dropLabelPackage, packageFromLabel, prefillPackage, shippingDefaultNames } from "@/lib/shipping-defaults";
 import { shippingSchema } from "@/lib/validation";
 const defaults = shippingDefaultNames({
   EBAY_DEFAULT_FULFILLMENT_POLICY: "Ground Advantage ($5.00), 1 day handling",
@@ -97,4 +97,32 @@ describe("package label", () => {
       .toEqual({ weightOz: 36, lengthIn: 12, widthIn: 8, heightIn: 5 });
     expect(dropLabelPackage({ weightOz: 32 }, undefined)).toEqual({ weightOz: 32 });
   });
+});
+it("matches a default by eBay ID or by a unique name containing it, and reports the rest", () => {
+  const near = {
+    ...options,
+    payment: [{ id: "pay-1", name: "eBay Managed Payments" }],
+    returns: [{ id: "ret-1", name: "Returns Accepted, Seller, 30 Days, Money Back" }],
+    locations: [{ id: "home-garage", name: "Warehouse · 10003 · US" }],
+  };
+  expect(applyShippingDefaults({}, near, { ...defaults, locationKey: "home-garage" })).toEqual({
+    fulfillmentPolicyId: "usual",
+    paymentPolicyId: "pay-1",
+    returnPolicyId: "ret-1",
+    locationKey: "home-garage",
+  });
+  expect(defaultProblems(near, { ...defaults, locationKey: "home-garage" })).toEqual([]);
+  const twoReturns = {
+    ...options,
+    returns: [
+      { id: "a", name: "Returns Accepted,Seller,30 Days,Money Back#1 old" },
+      { id: "b", name: "Returns Accepted,Seller,30 Days,Money Back#1 new" },
+    ],
+    fulfillment: [{ id: "x", name: "Freight" }],
+  };
+  expect(applyShippingDefaults({}, twoReturns)).not.toHaveProperty("returnPolicyId");
+  expect(defaultProblems(twoReturns).map((p) => [p.key, p.problem, p.available])).toEqual([
+    ["fulfillmentPolicyId", "none", ["Freight"]],
+    ["returnPolicyId", "several", ["Returns Accepted,Seller,30 Days,Money Back#1 old", "Returns Accepted,Seller,30 Days,Money Back#1 new"]],
+  ]);
 });

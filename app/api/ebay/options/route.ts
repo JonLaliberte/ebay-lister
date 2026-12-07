@@ -3,7 +3,7 @@ import { guardApiRequest } from "@/lib/api-guard";
 import { getAccessToken } from "@/lib/ebay/session";
 import { fetchAccountOptions } from "@/lib/ebay/publish";
 import { withDeadline } from "@/lib/network";
-import { shippingDefaultNames } from "@/lib/shipping-defaults";
+import { defaultProblems, shippingDefaultNames } from "@/lib/shipping-defaults";
 export async function POST(req: NextRequest) {
   const denied = guardApiRequest(req);
   if (denied) return denied;
@@ -18,10 +18,12 @@ export async function POST(req: NextRequest) {
           },
           { status: 401 },
         );
-      return NextResponse.json({
-        ok: true,
-        options: { ...(await fetchAccountOptions(token)), defaults: shippingDefaultNames() },
-      });
+      const options = { ...(await fetchAccountOptions(token)), defaults: shippingDefaultNames() };
+      for (const p of defaultProblems(options))
+        console.warn(
+          `[ebay options] Default ${p.label.toLowerCase()} "${p.name}" ${p.problem === "none" ? "matches nothing" : "matches several options"} on the eBay account, so it is not filled in. Account has: ${p.available.map((n) => `"${n}"`).join(", ") || "none"}.`,
+        );
+      return NextResponse.json({ ok: true, options });
     } catch (e) {
       return NextResponse.json(
         { ok: false, error: (e as Error).message },

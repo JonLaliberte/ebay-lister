@@ -1,5 +1,6 @@
 "use client";
 
+import { DefaultPolicyCheck } from "@/app/DefaultPolicyCheck";
 import { EbayConnect } from "@/app/EbayConnect";
 import { ModelSelector } from "@/app/ModelSelector";
 import { UsagePanel } from "../UsageCard";
@@ -13,6 +14,7 @@ export default function SettingsPage() {
       <section className="settings-section" aria-labelledby="ebay-heading">
         <h2 id="ebay-heading" className="section-label">eBay</h2>
         <EbayConnect />
+        <DefaultPolicyCheck />
       </section>
       <section className="settings-section" aria-labelledby="models-heading">
         <h2 id="models-heading" className="section-label">AI models</h2>
