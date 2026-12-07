@@ -13,7 +13,13 @@ const keys = {
  * Set on the server (EBAY_DEFAULT_* in .env) and sent with the account
  * options. A blank name means no default for that field.
  */
-export type ShippingDefaultNames = Partial<Record<keyof typeof keys, string>>;
+export type ShippingDefaultNames = Partial<Record<keyof typeof keys, string>> & {
+  /** Shipping policy for packages heavier than heavyWeightLb (EBAY_DEFAULT_FULFILLMENT_POLICY_HEAVY). */
+  fulfillmentPolicyHeavy?: string;
+  /** EBAY_HEAVY_WEIGHT_LB, default 45: a package weight over this uses the heavy policy. */
+  heavyWeightLb?: number;
+};
+const DEFAULT_HEAVY_LB = 45;
 
 /** Server only: the default names from the environment. */
 export function shippingDefaultNames(env: Record<string, string | undefined> = process.env): ShippingDefaultNames {
@@ -22,9 +28,14 @@ export function shippingDefaultNames(env: Record<string, string | undefined> = p
     paymentPolicyId: env.EBAY_DEFAULT_PAYMENT_POLICY?.trim(),
     returnPolicyId: env.EBAY_DEFAULT_RETURN_POLICY?.trim(),
     locationKey: env.EBAY_DEFAULT_LOCATION?.trim(),
+    fulfillmentPolicyHeavy: env.EBAY_DEFAULT_FULFILLMENT_POLICY_HEAVY?.trim(),
   };
   for (const key of Object.keys(names) as (keyof ShippingDefaultNames)[])
     if (!names[key]) delete names[key];
+  if (names.fulfillmentPolicyHeavy) {
+    const lb = Number(env.EBAY_HEAVY_WEIGHT_LB?.trim() || DEFAULT_HEAVY_LB);
+    names.heavyWeightLb = Number.isFinite(lb) && lb > 0 ? lb : DEFAULT_HEAVY_LB;
+  }
   return names;
 }
 
@@ -58,10 +69,26 @@ function defaultMatches(
   });
 }
 
+/** The one option a default name picks, or undefined. */
+function defaultId(
+  key: keyof typeof keys,
+  name: string | undefined,
+  options: AccountOptions,
+): string | undefined {
+  if (!name) return undefined;
+  const matches = defaultMatches(key, name, options);
+  return matches.length === 1 ? matches[0].id : undefined;
+}
+
 /**
  * Fills empty policy and location fields with the account's option that the
  * configured default names (see defaultMatches). The owner's own choices are
  * never replaced.
+ *
+ * Shipping has two defaults: the heavy one when the package weight is over
+ * heavyWeightLb, the usual one otherwise. When the weight changes, a shipping
+ * policy that is still one of the two defaults follows it; any other policy
+ * is the owner's pick and stays.
  */
 export function applyShippingDefaults(
   current: Partial<ShippingSelection>,
@@ -70,11 +97,19 @@ export function applyShippingDefaults(
 ): Partial<ShippingSelection> {
   const next = { ...current };
   for (const key of Object.keys(keys) as (keyof typeof keys)[]) {
-    const name = names[key];
-    if (next[key] || !name) continue;
-    const matches = defaultMatches(key, name, options);
-    if (matches.length === 1) next[key] = matches[0].id;
+    if (key === "fulfillmentPolicyId") continue;
+    if (next[key]) continue;
+    const id = defaultId(key, names[key], options);
+    if (id) next[key] = id;
   }
+  const usual = defaultId("fulfillmentPolicyId", names.fulfillmentPolicyId, options);
+  const heavy = defaultId("fulfillmentPolicyId", names.fulfillmentPolicyHeavy, options);
+  const overLb = names.heavyWeightLb ?? DEFAULT_HEAVY_LB;
+  const isHeavy = next.weightOz !== undefined && next.weightOz > overLb * 16;
+  const want = (isHeavy && heavy) || usual;
+  const chosen = next.fulfillmentPolicyId;
+  if (want && (!chosen || chosen === usual || chosen === heavy))
+    next.fulfillmentPolicyId = want;
   return next;
 }
 
@@ -84,9 +119,10 @@ export const DEFAULT_LABELS: Record<keyof typeof keys, string> = {
   returnPolicyId: "Return policy",
   locationKey: "Ship-from location",
 };
+const HEAVY_LABEL = "Heavy shipping policy";
 
 export interface DefaultProblem {
-  key: keyof typeof keys;
+  key: keyof typeof keys | "fulfillmentPolicyHeavy";
   label: string;
   /** The configured name. */
   name: string;
@@ -102,17 +138,20 @@ export function defaultProblems(
   names: ShippingDefaultNames = options.defaults ?? {},
 ): DefaultProblem[] {
   const out: DefaultProblem[] = [];
-  for (const key of Object.keys(keys) as (keyof typeof keys)[]) {
-    const name = names[key];
+  const checks = [
+    ...(Object.keys(keys) as (keyof typeof keys)[]).map((key) => ({ key, kind: key, name: names[key] })),
+    { key: "fulfillmentPolicyHeavy" as const, kind: "fulfillmentPolicyId" as const, name: names.fulfillmentPolicyHeavy },
+  ];
+  for (const { key, kind, name } of checks) {
     if (!name) continue;
-    const n = defaultMatches(key, name, options).length;
+    const n = defaultMatches(kind, name, options).length;
     if (n === 1) continue;
     out.push({
       key,
-      label: DEFAULT_LABELS[key],
+      label: key === "fulfillmentPolicyHeavy" ? HEAVY_LABEL : DEFAULT_LABELS[key],
       name,
       problem: n ? "several" : "none",
-      available: options[keys[key]].map((o) => o.name),
+      available: options[keys[kind]].map((o) => o.name),
     });
   }
   return out;

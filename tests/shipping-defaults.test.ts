@@ -126,3 +126,37 @@ it("matches a default by eBay ID or by a unique name containing it, and reports 
     ["returnPolicyId", "several", ["Returns Accepted,Seller,30 Days,Money Back#1 old", "Returns Accepted,Seller,30 Days,Money Back#1 new"]],
   ]);
 });
+describe("heavy shipping default", () => {
+  const names = shippingDefaultNames({
+    EBAY_DEFAULT_FULFILLMENT_POLICY: "Ground Advantage ($5.00), 1 day handling",
+    EBAY_DEFAULT_FULFILLMENT_POLICY_HEAVY: "Heavy shipping",
+    EBAY_DEFAULT_PAYMENT_POLICY: "Managed Payments",
+  });
+  const lb = (n: number) => n * 16;
+  it("reads the heavy policy and threshold, defaulting to 45 lb", () => {
+    expect(names).toMatchObject({ fulfillmentPolicyHeavy: "Heavy shipping", heavyWeightLb: 45 });
+    expect(
+      shippingDefaultNames({ EBAY_DEFAULT_FULFILLMENT_POLICY_HEAVY: "Heavy shipping", EBAY_HEAVY_WEIGHT_LB: "30" }).heavyWeightLb,
+    ).toBe(30);
+    expect(shippingDefaultNames({ EBAY_HEAVY_WEIGHT_LB: "30" })).not.toHaveProperty("heavyWeightLb");
+  });
+  it("picks the heavy policy only over the threshold", () => {
+    expect(applyShippingDefaults({}, options, names).fulfillmentPolicyId).toBe("usual");
+    expect(applyShippingDefaults({ weightOz: lb(45) }, options, names).fulfillmentPolicyId).toBe("usual");
+    expect(applyShippingDefaults({ weightOz: lb(45) + 1 }, options, names).fulfillmentPolicyId).toBe("heavy");
+  });
+  it("follows weight changes while the policy is still a default, never over the owner's pick", () => {
+    const heavy = applyShippingDefaults({ fulfillmentPolicyId: "usual", weightOz: lb(50) }, options, names);
+    expect(heavy.fulfillmentPolicyId).toBe("heavy");
+    expect(applyShippingDefaults({ ...heavy, weightOz: lb(10) }, options, names).fulfillmentPolicyId).toBe("usual");
+    const own = { ...options, fulfillment: [...options.fulfillment, { id: "mine", name: "Local pickup" }] };
+    expect(applyShippingDefaults({ fulfillmentPolicyId: "mine", weightOz: lb(50) }, own, names).fulfillmentPolicyId).toBe("mine");
+  });
+  it("uses the usual policy when the heavy one matches nothing, and reports it", () => {
+    const missing = { ...names, fulfillmentPolicyHeavy: "Freight" };
+    expect(applyShippingDefaults({ weightOz: lb(60) }, options, missing).fulfillmentPolicyId).toBe("usual");
+    expect(defaultProblems(options, missing).map((p) => [p.key, p.label, p.problem])).toEqual([
+      ["fulfillmentPolicyHeavy", "Heavy shipping policy", "none"],
+    ]);
+  });
+});
