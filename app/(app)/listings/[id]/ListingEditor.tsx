@@ -6,9 +6,9 @@ import { LockToggle } from "@/app/LockToggle";
 import type { ItemActions, RewriteApplied } from "@/app/item-actions";
 import { SIZE_REQUIRED_CATEGORIES } from "@/lib/categories";
 import { CONDITIONS } from "@/lib/format";
+import { describePriceBasis, marketPriceSuggestion } from "@/lib/pricing";
+import { EBAY_TITLE_LIMIT as TITLE_LIMIT } from "@/lib/titleOptimizer";
 import type { ItemView, ListingResult, PhotoView } from "@/lib/types";
-
-const TITLE_LIMIT = 80;
 
 function priceToInput(value: ListingResult["suggested_price"]): string {
   const n = typeof value === "string" ? parseFloat(value) : value;
@@ -98,6 +98,7 @@ export function ListingEditor({ item, photoById, actions, soldComps }: ListingEd
   const priceMissing =
     priceNum === undefined || Number.isNaN(priceNum) || priceNum <= 0;
 
+  const suggestion = marketPriceSuggestion(item);
   const sold = item.soldComps;
   // A saved check stays visible even if SoldComps is no longer set up.
   const canCheckSold = soldComps && (item.stage === "ready" || item.stage === "post_error");
@@ -163,6 +164,23 @@ export function ListingEditor({ item, photoById, actions, soldComps }: ListingEd
               }
             />
           </div>
+          {suggestion && (
+            <span className="comps-line price-suggestion">
+              Suggested ${suggestion.price.toFixed(2)}, {describePriceBasis(suggestion)}
+              {priceNum !== suggestion.price && (
+                <>
+                  {" · "}
+                  <button
+                    type="button"
+                    className="comps-use"
+                    onClick={() => onEdit(item.id, { suggested_price: suggestion.price })}
+                  >
+                    use it
+                  </button>
+                </>
+              )}
+            </span>
+          )}
           {item.comps?.ok && item.comps.median !== undefined && (
             <span className="comps-line" title={item.comps.basis}>
               Market: {item.comps.count} similar active listings, $

@@ -1381,3 +1381,6 @@ textarea {
 .ai-instructions-actions { display: flex; margin-top: 0.5rem; }
 .review-flags { background: var(--color-gold-soft); border-color: var(--color-gold); }
 .review-flags ul { margin: 0.5rem 0 0.75rem; padding-left: 1.2rem; }
+.unknowns ul { margin: 0.5rem 0 0.75rem; padding-left: 1.2rem; }
+.unknowns details { margin-bottom: 0.5rem; }
+.price-suggestion { font-weight: 600; }

@@ -26,6 +26,9 @@ export interface ListingResult {
   // Substantial defects the writer saw in the photos, for the seller to decide
   // on. Shown in the app and block posting until dismissed; never posted.
   review_flags?: string[];
+  // Each factual claim the writer made and where it came from (photo, seller
+  // notes, research or a best guess). Shown to the seller; never posted.
+  claims?: import("./listing-claims").ListingClaim[];
   measurements?: string;
   description: string;
   suggested_price?: number | string;

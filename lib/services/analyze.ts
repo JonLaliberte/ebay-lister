@@ -30,6 +30,7 @@ import { textBlock, toImageBlock, type ImageBlock } from "@/lib/images";
 import { optimizeTitle } from "@/lib/titleOptimizer";
 import { applyPriceMarkup, priceMarkupPercent } from "@/lib/pricing";
 import { applyWriterConditionDefault } from "@/lib/listing-defaults";
+import { cleanClaims, ensureUntestedNote } from "@/lib/listing-claims";
 import { packageFromLabel, type RawPackageLabel } from "@/lib/shipping-defaults";
 import { resolveModel } from "@/lib/models";
 import type { AnalyzeRequestBody, ListingResult } from "@/lib/types";
@@ -241,12 +242,18 @@ async function handle(input: unknown) {
                 .slice(0, 10)
                 .map((f) => f.trim().slice(0, 500))
             : [],
+          claims: cleanClaims(raw.claims),
           item_specifics: Object.fromEntries(
             supported.map((s: any) => [s.name, s.value]),
           ),
         }));
         listing.description = cleanGeneratedDescription(listing.description);
         applyWriterConditionDefault(listing);
+        // Locked values are seller-confirmed too (a locked "Tested and works").
+        ensureUntestedNote(
+          listing,
+          [body.sellerInstructions, body.lockedFacts].filter(Boolean).join("\n"),
+        );
         listing.package = packageFromLabel(
           raw.package_label as RawPackageLabel | undefined,
           imageBlocks.length,

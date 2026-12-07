@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { ListingResult } from "./types";
+import { CLAIM_SOURCES } from "./listing-claims";
 
 const text = z.string().max(500);
 const scalar = z
@@ -37,6 +38,16 @@ export const listingSchema = z.object({
   condition: z.enum(CONDITIONS).optional(),
   condition_notes: z.string().max(3000).optional(),
   review_flags: z.array(text).max(10).optional(),
+  claims: z
+    .array(
+      z.object({
+        text,
+        source: z.enum(CLAIM_SOURCES),
+        confidence: z.number().min(0).max(100),
+      }),
+    )
+    .max(30)
+    .optional(),
   measurements: text.optional(),
   suggested_price: z
     .union([

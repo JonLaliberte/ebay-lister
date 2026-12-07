@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyPriceMarkup, priceMarkupPercent } from "@/lib/pricing";
+import { applyPriceMarkup, describePriceBasis, marketPriceSuggestion, priceMarkupPercent } from "@/lib/pricing";
 
 describe("priceMarkupPercent", () => {
   it("parses a configured percent", () => {
@@ -48,5 +48,32 @@ describe("applyPriceMarkup", () => {
     expect(applyPriceMarkup("", 40)).toBe("");
     expect(applyPriceMarkup("abc", 40)).toBe("abc");
     expect(applyPriceMarkup(-5, 40)).toBe(-5);
+  });
+});
+
+describe("marketPriceSuggestion", () => {
+  const active = { ok: true, count: 8, median: 50 };
+  const sold = { ok: true, count: 5, median: 40, days: 90 };
+
+  it("prefers sold results and says so", () => {
+    const s = marketPriceSuggestion({ comps: active, soldComps: sold })!;
+    expect(s).toEqual({ price: 40, basis: "sold", count: 5, days: 90, markedUp: false });
+    expect(describePriceBasis(s)).toBe("based on 5 sold listings (last 90 days), median");
+  });
+
+  it("falls back to active listings when there are no sales", () => {
+    const s = marketPriceSuggestion({
+      comps: { ...active, listPrice: 70 },
+      soldComps: { ok: false, count: 0, days: 90 },
+    })!;
+    expect(s).toEqual({ price: 70, basis: "active", count: 8, markedUp: true });
+    expect(describePriceBasis(s)).toBe(
+      "based on 8 active listings (asking prices; no sold results yet), median + markup",
+    );
+  });
+
+  it("suggests nothing without market data", () => {
+    expect(marketPriceSuggestion({})).toBeNull();
+    expect(marketPriceSuggestion({ comps: { ok: true, count: 0, median: 0 } })).toBeNull();
   });
 });

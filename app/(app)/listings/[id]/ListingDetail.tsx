@@ -8,6 +8,7 @@ import { UploadProgress } from "@/app/UploadPanel";
 import { formatTokens, formatUsd } from "@/lib/format";
 import { clientIssues, listingEditable } from "@/lib/item-filters";
 import { isEditable } from "@/lib/item-stage";
+import { unknownsToCheck } from "@/lib/listing-claims";
 import { lockLabel } from "@/lib/listing-locks";
 import { canDelete, marketplaceChips, statusDetail } from "@/lib/listing-status";
 import { uploadRunner, useUploadRunner } from "@/lib/upload-runner";
@@ -160,6 +161,47 @@ function ReviewFlags({ item }: { item: ItemView }) {
       <button type="button" className="btn btn-ghost" onClick={() => l.actions.onEdit(item.id, { review_flags: [] })}>
         Dismiss
       </button>
+    </section>
+  );
+}
+
+const SOURCE_LABELS = {
+  photo: "Photo",
+  seller_notes: "Your notes",
+  researched: "Researched",
+  unknown: "Best guess",
+} as const;
+
+// The writer's best guesses (claims with no direct evidence), for the seller
+// to check. Never posted, and they don't block posting.
+function Unknowns({ item }: { item: ItemView }) {
+  const claims = item.listing?.claims ?? [];
+  const unknowns = unknownsToCheck(item.listing);
+  if (!claims.length || item.stage === "posted") return null;
+  return (
+    <section className="card unknowns" aria-labelledby="unknowns-heading">
+      <h2 id="unknowns-heading" className="card-title">Unknowns to check</h2>
+      {unknowns.length ? (
+        <ul>
+          {unknowns.map((u) => (
+            <li key={u}>{u}</li>
+          ))}
+        </ul>
+      ) : (
+        <p className="muted">Every claim in this listing came from the photos, your notes or research.</p>
+      )}
+      <details>
+        <summary>Where each claim came from</summary>
+        <ul>
+          {claims.map((c) => (
+            <li key={`${c.source}:${c.text}`}>
+              <strong>{SOURCE_LABELS[c.source]}</strong>: {c.text}
+              {c.source === "unknown" ? "" : ` (${c.confidence}% sure)`}
+            </li>
+          ))}
+        </ul>
+      </details>
+      <p className="footnote">Kept out of the eBay listing. Fix anything wrong in the listing or the AI instructions.</p>
     </section>
   );
 }
@@ -420,6 +462,7 @@ export function ListingDetail({ id, soldComps }: { id: string; soldComps: boolea
         <div className="detail-main">
           <ItemFields item={item} />
           <ReviewFlags item={item} />
+          <Unknowns item={item} />
           <AiInstructions item={item} />
           {item.stage === "writing" && (
             <p className="loading-card">

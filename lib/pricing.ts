@@ -13,7 +13,7 @@
 // suggested price under an X%-off sale, set 100·X/(100−X) — e.g. ~66.7 for a
 // 40%-off sale.
 
-import type { ListingResult } from "@/lib/types";
+import type { CompsSummary, ListingResult, SoldCompsSummary } from "@/lib/types";
 
 // Parse the configured markup percent. Exposed with an injectable raw value so
 // tests don't have to mutate process.env.
@@ -46,4 +46,49 @@ export function applyPriceMarkup(
   const n = typeof price === "string" ? parseFloat(price) : price;
   if (n === undefined || !Number.isFinite(n) || n <= 0) return price;
   return Math.round(n * (1 + percent / 100) * 100) / 100;
+}
+
+// The price to suggest from market data, and what it is based on: sold
+// results when a sold-price check found sales (what buyers actually paid),
+// else active listings (asking prices, which run higher). Null when neither
+// has a median; the price field then holds the writer's unverified estimate.
+export interface MarketPriceSuggestion {
+  price: number;
+  basis: "sold" | "active";
+  count: number;
+  days?: number; // sold: sales in this many days
+  markedUp: boolean; // price includes PRICE_MARKUP_PERCENT
+}
+
+export function marketPriceSuggestion(item: {
+  comps?: Pick<CompsSummary, "ok" | "count" | "median" | "listPrice">;
+  soldComps?: Pick<SoldCompsSummary, "ok" | "count" | "median" | "listPrice" | "days">;
+}): MarketPriceSuggestion | null {
+  const sold = item.soldComps;
+  if (sold?.ok && sold.median !== undefined && sold.median > 0)
+    return {
+      price: sold.listPrice ?? sold.median,
+      basis: "sold",
+      count: sold.count,
+      days: sold.days,
+      markedUp: sold.listPrice !== undefined,
+    };
+  const active = item.comps;
+  if (active?.ok && active.median !== undefined && active.median > 0)
+    return {
+      price: active.listPrice ?? active.median,
+      basis: "active",
+      count: active.count,
+      markedUp: active.listPrice !== undefined,
+    };
+  return null;
+}
+
+export function describePriceBasis(s: MarketPriceSuggestion): string {
+  const n = `${s.count} ${s.basis === "sold" ? "sold" : "active"} listing${s.count === 1 ? "" : "s"}`;
+  const base =
+    s.basis === "sold"
+      ? `based on ${n}${s.days ? ` (last ${s.days} days)` : ""}`
+      : `based on ${n} (asking prices; no sold results yet)`;
+  return `${base}${s.markedUp ? ", median + markup" : ", median"}`;
 }

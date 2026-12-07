@@ -27,6 +27,22 @@ export const AI_LISTING_SCHEMA = {
     },
     condition_notes: string,
     review_flags: strings,
+    claims: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          text: string,
+          source: {
+            type: "string",
+            enum: ["photo", "seller_notes", "researched", "unknown"],
+          },
+          confidence: { type: "integer" },
+        },
+        required: ["text", "source", "confidence"],
+      },
+    },
     measurements: { type: "string", enum: [""] },
     suggested_price: { type: "number" },
     search_terms: strings,
@@ -76,6 +92,7 @@ export const AI_LISTING_SCHEMA = {
     "condition",
     "condition_notes",
     "review_flags",
+    "claims",
     "measurements",
     "suggested_price",
     "search_terms",
