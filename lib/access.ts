@@ -10,6 +10,10 @@ import { createHmac, createHash, timingSafeEqual } from "node:crypto";
  * every request in production, so a deployment can never run unprotected
  * by accident.
  *
+ * ACCESS_CODE_DISABLED=true turns this login off entirely, for a deployment
+ * that already sits behind another login (Cloudflare Access, an
+ * authenticating proxy). Unset, the access code stays required.
+ *
  * Node runtime only (node:crypto): middleware.ts runs on Node, not Edge.
  */
 
@@ -17,6 +21,12 @@ export const ACCESS_COOKIE = "lister_access";
 const MAX_AGE_SECONDS = 180 * 24 * 60 * 60;
 
 export type AccessState = "open" | "granted" | "denied" | "unconfigured";
+
+/** True when ACCESS_CODE_DISABLED is "true" or "1": no access code at all. */
+export function accessCodeDisabled(): boolean {
+  const v = process.env.ACCESS_CODE_DISABLED?.trim().toLowerCase();
+  return v === "true" || v === "1";
+}
 
 function secret(): string | undefined {
   return process.env.APP_SECRET || undefined;
@@ -62,6 +72,7 @@ export function verifyAccessToken(token: string | undefined, now = Date.now()): 
 }
 
 export function accessState(token: string | undefined): AccessState {
+  if (accessCodeDisabled()) return "open";
   if (!secret()) return isProduction() ? "unconfigured" : "open";
   return verifyAccessToken(token) ? "granted" : "denied";
 }

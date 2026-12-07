@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
-import { safeNext } from "@/lib/access";
+import { redirect } from "next/navigation";
+import { accessCodeDisabled, safeNext } from "@/lib/access";
 
 export const metadata: Metadata = { title: "Sign in — Listing Writer" };
 
@@ -11,6 +12,8 @@ export default async function LoginPage({
   searchParams: Promise<{ next?: string; error?: string }>;
 }) {
   const { next, error } = await searchParams;
+  // ACCESS_CODE_DISABLED: there is nothing to sign in to.
+  if (accessCodeDisabled()) redirect(safeNext(next));
   return (
     <main className="wrap">
       <form method="post" action="/api/access" className="panel" style={{ maxWidth: "24rem", margin: "4rem auto" }}>

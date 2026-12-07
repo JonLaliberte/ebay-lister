@@ -19,6 +19,13 @@
 export async function register() {
   if (process.env.NEXT_RUNTIME === "nodejs") {
     try {
+      const { accessCodeDisabled } = await import("./lib/access");
+      if (accessCodeDisabled()) {
+        console.warn(
+          "[lister] ACCESS_CODE_DISABLED is set: the access-code login is OFF and every page and API is open to anyone who can reach this server. Use it only behind another login such as Cloudflare Access.",
+        );
+      }
+
       const { runMigrations } = await import("./lib/server/migrate");
       await runMigrations();
 

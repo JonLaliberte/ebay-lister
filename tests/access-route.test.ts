@@ -41,3 +41,11 @@ it("caps wrong codes server-wide, even when each try claims a new address", asyn
   expect(res.headers.get("location")).toContain("error=busy");
   expect(res.cookies.get(ACCESS_COOKIE)).toBeUndefined();
 });
+
+it("skips the code and sets no cookie when ACCESS_CODE_DISABLED is on", async () => {
+  vi.stubEnv("ACCESS_CODE_DISABLED", "true");
+  const res = await signIn("anything", "9.9.9.200");
+  expect(res.status).toBe(303);
+  expect(res.headers.get("location")).toBe("/listings");
+  expect(res.cookies.get(ACCESS_COOKIE)).toBeUndefined();
+});

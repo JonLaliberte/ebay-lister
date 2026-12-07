@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { checkOrigin } from "@/lib/api-guard";
 import {
   ACCESS_COOKIE,
+  accessCodeDisabled,
   accessCookieOptions,
   checkAccessCode,
   issueAccessToken,
@@ -57,6 +58,8 @@ export async function POST(req: NextRequest) {
   if (denied) return denied;
   const form = await req.formData().catch(() => null);
   const next = safeNext(form?.get("next"));
+  // ACCESS_CODE_DISABLED: no code to check and no cookie to set.
+  if (accessCodeDisabled()) return redirect(next);
   const back = (error: string) =>
     redirect(`/login?error=${error}&next=${encodeURIComponent(next)}`);
   const now = Date.now();

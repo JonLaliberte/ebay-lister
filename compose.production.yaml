@@ -34,6 +34,7 @@ services:
       SESSION_SECRET: ${SESSION_SECRET:?Run scripts/init-production.sh first}
       APP_URL: ${APP_URL:?Set the public URL in .env.production}
       APP_SECRET: ${APP_SECRET:?Set the access code (APP_SECRET) in .env.production}
+      ACCESS_CODE_DISABLED: ${ACCESS_CODE_DISABLED:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       EBAY_CLIENT_ID: ${EBAY_CLIENT_ID:-}
       EBAY_CLIENT_SECRET: ${EBAY_CLIENT_SECRET:-}

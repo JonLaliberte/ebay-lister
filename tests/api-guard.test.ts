@@ -144,3 +144,25 @@ it("rateLimitRequest shares the same limit", () => {
   for (let i = 0; i < 600; i++) expect(rateLimitRequest(req("7.7.7.7"))).toBeNull();
   expect(rateLimitRequest(req("7.7.7.7"))?.status).toBe(429);
 });
+
+describe("ACCESS_CODE_DISABLED", () => {
+  it("lets requests through without a cookie, even in production with no APP_SECRET", () => {
+    vi.stubEnv("ACCESS_CODE_DISABLED", "true");
+    vi.stubEnv("APP_SECRET", "correct horse");
+    expect(guardApiRequest(req("8.8.8.1"))).toBeNull();
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("APP_SECRET", "");
+    expect(guardMutationOrigin(req("8.8.8.1"))).toBeNull();
+  });
+
+  it("still checks the origin on mutations", () => {
+    vi.stubEnv("ACCESS_CODE_DISABLED", "true");
+    expect(guardApiRequest(req("8.8.8.2", { origin: "https://attacker.test" }))?.status).toBe(403);
+  });
+
+  it.each(["", "false", "0", "yes"])("keeps the access code required when set to %j", (value) => {
+    vi.stubEnv("ACCESS_CODE_DISABLED", value);
+    vi.stubEnv("APP_SECRET", "correct horse");
+    expect(guardApiRequest(req("8.8.8.3"))?.status).toBe(401);
+  });
+});

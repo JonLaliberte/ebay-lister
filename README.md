@@ -203,6 +203,12 @@ Changing the code signs every device out. You can put another login in front
 (Cloudflare Access, an authenticating proxy, a VPN); the access code still
 applies behind it.
 
+If another login already guards every request, you can turn the access code
+off with `ACCESS_CODE_DISABLED=true`: pages and APIs then let every request
+through, and `/login` sends you straight to the app. The app logs a warning at
+startup while it is off. Only do this when nothing can reach the app without
+passing that other login first; on its own the app is then open to anyone.
+
 ### Storage and maintenance
 
 Under `LISTER_DATA_DIR`:
@@ -268,6 +274,7 @@ LISTER_IMAGE=$(cat .deployed-image) docker compose --env-file .env.production \
 | `SESSION_SECRET` | ✅ | Random string (32+ bytes of hex) that encrypts the stored eBay connection and signs prepared listings. Changing it disconnects eBay. Generate: `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"` |
 | `APP_URL` | ✅ | Public URL, e.g. `https://lister.example.com`. Used for the eBay sign-in redirect |
 | `APP_SECRET` | ✅ in production | The access code you sign in with (see "Signing in"). Without it a production server refuses every request; unset locally means no sign-in |
+| `ACCESS_CODE_DISABLED` | optional | `true` turns the access-code login off (see "Signing in"). Only for an app that already sits behind another login, such as Cloudflare Access. Unset keeps the access code required |
 | `LISTER_DATA_DIR` / `TUNNEL_NETWORK` | ✅ for `compose.production.yaml` | Host folder for the database and photos; Docker network of your reverse proxy or tunnel |
 | `EBAY_CLIENT_ID` | for posting | eBay App ID |
 | `EBAY_CLIENT_SECRET` | for posting | eBay Cert ID |
