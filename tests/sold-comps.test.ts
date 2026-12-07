@@ -66,7 +66,7 @@ describe("searchSoldComps", () => {
     const { url, headers } = calls[0];
     expect(url.origin + url.pathname).toBe("https://api.sold-comps.com/v1/scrape");
     const p = url.searchParams;
-    expect(p.get("keyword")).toBe("Canon AE-1 Film Camera -lot -bundle -parts -broken -repro -replica");
+    expect(p.get("keyword")).toBe("Canon AE-1 -lot -bundle -parts -broken -repro -replica");
     expect(p.get("itemCondition")).toBe("used");
     expect(p.get("soldAfter")).toBe("2026-06-30");
     expect(p.get("count")).toBe("40");

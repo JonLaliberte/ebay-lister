@@ -115,11 +115,70 @@ export function matchesApparelSize(
   return matches.has(wanted) && matches.size === 1;
 }
 
+// Model or part numbers (MPN/Model with a digit) of a non-apparel item. They
+// name the exact product, so they lead the search and the title check;
+// descriptive phrases such as "Plastic" or "DisplayHDR 400" would exclude
+// most real comps. Garments keep their own style-based matching. Model comes
+// first, since sellers put it in titles; the MPN is the fallback.
+export function modelNumbers(listing: ListingResult): string[] {
+  if (isApparel(listing)) return [];
+  const ids = ["Model", "MPN"]
+    .map((k) => String(listing.item_specifics?.[k] || "").trim())
+    .filter(
+      (id) =>
+        !/^(unknown|n\/?a|does not apply)$/i.test(id) &&
+        /\d/.test(id) &&
+        id.replace(/[^a-z0-9]/gi, "").length >= 3,
+    );
+  return [...new Set(ids)];
+}
+
+// Index of the title word where model number `id` starts, however it is
+// punctuated: "DXR-8", "DXR8" and "DXR 8" all match, but "DXR-80" and
+// "U2723QEX" do not. -1 when the title does not carry it.
+function modelIndex(title: string, id: string): number {
+  const target = id.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const tokens = title.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  for (let i = 0; i < tokens.length; i++) {
+    let joined = "";
+    for (let j = i; j < tokens.length && joined.length < target.length; j++) {
+      joined += tokens[j];
+      if (joined === target) return i;
+    }
+  }
+  return -1;
+}
+
+export function titleHasModel(title: string, id: string): boolean {
+  return modelIndex(title, id) >= 0;
+}
+
+// Accessories that name the model they fit ("Stand for Dell U2723QE") are
+// not comps. Only words before the model number count, so "U2723QE w/ Stand"
+// stays a monitor; words the listing itself uses are allowed.
+const ACCESSORY_WORDS = new Set([
+  "for", "fits", "compatible", "replacement", "stand", "mount", "case",
+  "cover", "skin", "protector", "charger", "adapter", "cable", "cord",
+  "battery", "remote", "bracket", "holder", "strap", "manual",
+]);
+function isAccessoryTitle(listing: ListingResult, title: string, id: string): boolean {
+  const own = new Set(
+    `${listing.title || ""} ${listing.item_type || ""}`.toLowerCase().split(/[^a-z0-9]+/),
+  );
+  const words = title.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  return words
+    .slice(0, modelIndex(title, id))
+    .some((w) => ACCESSORY_WORDS.has(w) && !own.has(w));
+}
+
 export function buildCompQuery(listing: ListingResult): string {
   if (isApparel(listing)) return apparelQuery(listing);
   const brand = String(listing.brand || "").trim();
   const usableBrand =
     brand && !/^(no\s?brand|unbranded|unknown)$/i.test(brand) ? brand : "";
+  const models = modelNumbers(listing);
+  if (models.length)
+    return [usableBrand, models[0]].filter(Boolean).join(" ").slice(0, 100);
   const itemType = String(listing.item_type || "").trim();
   const ids = compIdentifiers(listing).filter((id) => !/^\d{8,14}$/.test(id));
   const terms = comparisonTerms(listing);
@@ -239,6 +298,13 @@ export function titleMatches(
   // GTIN retrieval matches the product identifier even when sellers omit it
   // from their titles. Descriptive searches must retain distinguishing phrases.
   if (gtinMatched) return true;
+  const models = modelNumbers(listing);
+  if (models.length)
+    return (
+      models.some(
+        (id) => titleHasModel(compTitle, id) && !isAccessoryTitle(listing, compTitle, id),
+      )
+    );
   const terms = comparisonTerms(listing);
   if (terms.length)
     return terms.every((term) =>
