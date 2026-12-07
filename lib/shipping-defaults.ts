@@ -113,6 +113,22 @@ export function applyShippingDefaults(
   return next;
 }
 
+/**
+ * True when every policy and the ship-from location are set and each is the
+ * one the configured defaults pick (the heavy shipping default counts when the
+ * package is heavy). The listing page then shows them as one line.
+ */
+export function onDefaultPolicies(
+  current: Partial<ShippingSelection> | undefined,
+  options: AccountOptions,
+): boolean {
+  const chosen = current ?? {};
+  const keysToCheck = Object.keys(keys) as (keyof typeof keys)[];
+  if (keysToCheck.some((k) => !chosen[k])) return false;
+  const picked = applyShippingDefaults({ weightOz: chosen.weightOz }, options);
+  return keysToCheck.every((k) => picked[k] === chosen[k]);
+}
+
 export const DEFAULT_LABELS: Record<keyof typeof keys, string> = {
   fulfillmentPolicyId: "Shipping policy",
   paymentPolicyId: "Payment policy",

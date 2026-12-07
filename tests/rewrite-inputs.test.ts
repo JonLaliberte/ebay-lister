@@ -31,6 +31,7 @@ describe("rewrite inputs", () => {
     for (const change of [
       { size: "34x30" },
       { ebay_condition: "", condition: "FAIR" },
+      { condition: "FAIR" }, // the Grade select: eBay's single "Used" stays
       { item_specifics: { Brand: "Levi's", Size: "32x30", Color: "Blue" } },
       { title: "Levi's 501 Jeans Blue" },
       { description: "Blue denim. Small mark." },

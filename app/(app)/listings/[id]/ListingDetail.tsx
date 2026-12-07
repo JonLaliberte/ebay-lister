@@ -2,17 +2,18 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useRef } from "react";
+import { useRef, useSyncExternalStore } from "react";
 import { CrossListPanel } from "@/app/CrossListPanel";
 import { UploadProgress } from "@/app/UploadPanel";
 import { formatTokens, formatUsd } from "@/lib/format";
 import { clientIssues, listingEditable } from "@/lib/item-filters";
-import { isEditable } from "@/lib/item-stage";
+import { isBusy, isEditable } from "@/lib/item-stage";
 import { unknownsToCheck } from "@/lib/listing-claims";
 import { lockLabel } from "@/lib/listing-locks";
 import { canDelete, marketplaceChips, statusDetail } from "@/lib/listing-status";
 import { uploadRunner, useUploadRunner } from "@/lib/upload-runner";
 import type { ItemView } from "@/lib/types";
+import { shippingSchema } from "@/lib/validation";
 import { useLister } from "../../lister-context";
 import { StatusPill } from "../badges";
 import { ListingEditor } from "./ListingEditor";
@@ -59,9 +60,9 @@ function StageAction({ item, issues }: { item: ItemView; issues: string[] }) {
 function ItemFields({ item }: { item: ItemView }) {
   const l = useLister();
   return (
-    <section className="card" aria-labelledby="item-fields-heading">
+    <section className="card side-fields o-item" aria-labelledby="item-fields-heading">
       <h2 id="item-fields-heading" className="card-title">Item</h2>
-      <div className="field-grid">
+      <div className="field-grid compact">
         <label>
           Name
           <input
@@ -106,10 +107,10 @@ function AiInstructions({ item }: { item: ItemView }) {
     void l.rewrite(item.id);
   };
   return (
-    <section className="card" aria-labelledby="ai-instructions-heading">
+    <section className="card side-fields o-ai" aria-labelledby="ai-instructions-heading">
       <h2 id="ai-instructions-heading" className="card-title">AI instructions</h2>
       <label className="ai-instructions">
-        Extra instructions for this listing, sent along with the normal prompt
+        <span className="help">Extra instructions for this listing, sent with the normal prompt.</span>
         <textarea
           aria-label="AI instructions"
           rows={3}
@@ -123,7 +124,7 @@ function AiInstructions({ item }: { item: ItemView }) {
       </label>
       {canRewrite && (
         <div className="ai-instructions-actions">
-          <button type="button" className="btn btn-ghost" onClick={rewrite}>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={rewrite}>
             Rewrite listing
           </button>
         </div>
@@ -146,19 +147,20 @@ function ReviewFlags({ item }: { item: ItemView }) {
   const flags = item.listing?.review_flags ?? [];
   if (!flags.length || !listingEditable(item)) return null;
   return (
-    <section className="card review-flags" aria-labelledby="review-flags-heading">
-      <h2 id="review-flags-heading" className="card-title">Flagged for you</h2>
-      <p className="footnote">
-        The AI saw these in the photos and kept them out of the listing. Add a
-        note to the AI instructions and rewrite, or edit the listing yourself,
-        then dismiss to post.
-      </p>
-      <ul>
-        {flags.map((f) => (
-          <li key={f}>{f}</li>
-        ))}
-      </ul>
-      <button type="button" className="btn btn-ghost" onClick={() => l.actions.onEdit(item.id, { review_flags: [] })}>
+    <section className="banner-card warn o-flags" id={`flags-${item.id}`} aria-labelledby="review-flags-heading">
+      <div className="banner-body">
+        <h2 id="review-flags-heading" className="banner-tag">Flagged for you · blocks posting</h2>
+        <ul>
+          {flags.map((f) => (
+            <li key={f}>{f}</li>
+          ))}
+        </ul>
+        <p className="help">
+          The AI saw {flags.length === 1 ? "this" : "these"} in the photos and kept {flags.length === 1 ? "it" : "them"} out
+          of the listing. Mention {flags.length === 1 ? "it" : "them"} in the listing or the AI instructions, then dismiss.
+        </p>
+      </div>
+      <button type="button" className="btn btn-ghost btn-sm" onClick={() => l.actions.onEdit(item.id, { review_flags: [] })}>
         Dismiss
       </button>
     </section>
@@ -179,8 +181,9 @@ function Unknowns({ item }: { item: ItemView }) {
   const unknowns = unknownsToCheck(item.listing);
   if (!claims.length || item.stage === "posted") return null;
   return (
-    <section className="card unknowns" aria-labelledby="unknowns-heading">
-      <h2 id="unknowns-heading" className="card-title">Unknowns to check</h2>
+    <section className="banner-card o-flags" aria-labelledby="unknowns-heading">
+      <div className="banner-body">
+      <h2 id="unknowns-heading" className="banner-tag">Unknowns to check</h2>
       {unknowns.length ? (
         <ul>
           {unknowns.map((u) => (
@@ -191,7 +194,7 @@ function Unknowns({ item }: { item: ItemView }) {
         <p className="muted">Every claim in this listing came from the photos, your notes or research.</p>
       )}
       <details>
-        <summary>Where each claim came from</summary>
+        <summary>Where each claim came from ({claims.length})</summary>
         <ul>
           {claims.map((c) => (
             <li key={`${c.source}:${c.text}`}>
@@ -200,9 +203,92 @@ function Unknowns({ item }: { item: ItemView }) {
             </li>
           ))}
         </ul>
+        <p className="help">Kept out of the eBay listing. Fix anything wrong in the listing or the AI instructions.</p>
       </details>
-      <p className="footnote">Kept out of the eBay listing. Fix anything wrong in the listing or the AI instructions.</p>
+      </div>
     </section>
+  );
+}
+
+// What blocks posting, next to the Post button, and what is already done.
+function ReadyToPost({ item, issues }: { item: ItemView; issues: string[] }) {
+  const listing = item.listing;
+  if (!listing || !listingEditable(item)) return null;
+  const price = Number(listing.suggested_price);
+  const priceOk = Number.isFinite(price) && price > 0;
+  const prep = item.preparation;
+  const done = [
+    { ok: Boolean(listing.title.trim()) && listing.title.length <= 80, text: `Title ${listing.title.length}/80` },
+    { ok: priceOk, text: priceOk ? `Price $${price.toFixed(2)}` : "Price" },
+    {
+      ok: Boolean(prep) && prep!.categoryId === listing.category_id && prep!.conditions.some((c) => c.value === listing.ebay_condition),
+      text: "Category and condition",
+    },
+    { ok: shippingSchema.safeParse(item.shipping).success, text: "Policies and ship-from" },
+  ].filter((c) => c.ok);
+  const flagged = Boolean(listing.review_flags?.length);
+  return (
+    <section className="card ready-card o-ready" aria-labelledby="ready-heading">
+      <h2 id="ready-heading" className="card-title">Ready to post?</h2>
+      <ul aria-label="Review issues">
+        {issues.map((i) => (
+          <li key={i} className="no">
+            <span>
+              {i}
+              {flagged && /flagged/i.test(i) && (
+                <>
+                  {" "}
+                  <a href={`#flags-${item.id}`}>Go to it</a>
+                </>
+              )}
+            </span>
+          </li>
+        ))}
+        {done.map((c) => (
+          <li key={c.text} className="ok">{c.text}</li>
+        ))}
+      </ul>
+      {!issues.length && <p className="help">Everything eBay needs is filled in.</p>}
+    </section>
+  );
+}
+
+// Which photos the AI reads when it writes; every photo publishes.
+function PhotoAnalysis({ item }: { item: ItemView }) {
+  const l = useLister();
+  const photos = item.photoIds.map((id) => l.photoById(id));
+  const reading = photos.filter((p) => p?.analysisSelected).length;
+  // The photo API refuses changes while the writer or a post owns the item.
+  const locked = item.stage === "posted" || isBusy(item.stage);
+  return (
+    <details className="photo-analysis">
+      <summary>Photos the AI reads ({reading} of {item.photoIds.length}) · save originals</summary>
+      <p className="help">
+        All item photos publish. Choose which photos the AI reads when it writes the listing; include
+        labels and defects. Originals are kept on the server.
+      </p>
+      <ul>
+        {item.photoIds.map((id, i) => {
+          const p = photos[i];
+          return p ? (
+            <li key={id}>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={p.analysisSelected}
+                  disabled={locked}
+                  onChange={(e) => l.actions.onToggleAnalysis(id, e.target.checked)}
+                />
+                Use photo {i + 1} for analysis
+              </label>
+              <a href={`/api/photos/${id}/original`} download={`${item.sku}-${i + 1}-original`}>
+                Save original
+              </a>
+            </li>
+          ) : null;
+        })}
+      </ul>
+    </details>
   );
 }
 
@@ -246,7 +332,7 @@ function PhotosPanel({ item }: { item: ItemView }) {
     inputRef.current?.click();
   };
   return (
-    <section className="card" aria-labelledby="photos-heading">
+    <section className="card o-photos" aria-labelledby="photos-heading">
       <div className="card-head">
         <div className="card-head-title">
           <h2 id="photos-heading" className="card-title">Photos</h2>
@@ -339,6 +425,7 @@ function PhotosPanel({ item }: { item: ItemView }) {
           })}
         </ol>
       )}
+      {item.photoIds.length > 0 && <PhotoAnalysis item={item} />}
       {editable && item.listing && (
         <p className="footnote">
           Changing photos sends a written listing back to review; it is written
@@ -352,7 +439,7 @@ function PhotosPanel({ item }: { item: ItemView }) {
 function MarketplacesPanel({ item }: { item: ItemView }) {
   const l = useLister();
   return (
-    <section className="card" aria-labelledby="marketplaces-heading">
+    <section className="card o-market" aria-labelledby="marketplaces-heading">
       <h2 id="marketplaces-heading" className="card-title">Marketplaces</h2>
       <ul className="marketplace-rows">
         {marketplaceChips(item).map((c) => (
@@ -389,16 +476,31 @@ function AiCost({ item }: { item: ItemView }) {
   const tokens = usage.reduce((n, u) => n + u.input + u.output + u.cacheRead + u.cacheWrite, 0);
   const usd = usage.reduce((n, u) => n + (u.estimatedUsd ?? 0), 0);
   return (
-    <p className="footnote">
+    <p className="footnote o-cost">
       AI cost for the latest write of this listing (including rewrites): {formatTokens(tokens)} tokens (≈{formatUsd(usd)}).
     </p>
   );
 }
 
 // soldComps: whether sold-price checks are set up on the server.
+// Matches the one-column layout in globals.css (.detail-grid, 1000px).
+const NARROW = "(max-width: 1000px)";
+function useNarrow(): boolean {
+  return useSyncExternalStore(
+    (change) => {
+      const mq = window.matchMedia(NARROW);
+      mq.addEventListener("change", change);
+      return () => mq.removeEventListener("change", change);
+    },
+    () => window.matchMedia(NARROW).matches,
+    () => false,
+  );
+}
+
 export function ListingDetail({ id, soldComps }: { id: string; soldComps: boolean }) {
   const l = useLister();
   const router = useRouter();
+  const narrow = useNarrow();
   const item = l.itemById.get(id);
 
   if (!item)
@@ -414,6 +516,14 @@ export function ListingDetail({ id, soldComps }: { id: string; soldComps: boolea
     );
 
   const issues = clientIssues(item);
+  // On narrow screens these lead the page, ahead of the editor. They move
+  // in the DOM rather than by CSS order, so Tab follows what you see.
+  const ready = (
+    <>
+      <ReadyToPost item={item} issues={issues} />
+      <PhotosPanel item={item} />
+    </>
+  );
   const notice = l.notices[item.id];
   const detail = statusDetail(item, issues);
   const remove = async () => {
@@ -456,31 +566,28 @@ export function ListingDetail({ id, soldComps }: { id: string; soldComps: boolea
       </header>
 
       {notice && <p className="post-result err" role="alert">⚠️ {notice}</p>}
-      {detail && !notice && <p className="note">{detail}</p>}
+      {/* A written listing's first issue is in Ready to post. */}
+      {detail && !notice && !(item.listing && detail === issues[0]) && <p className="note">{detail}</p>}
 
       <div className="detail-grid">
         <div className="detail-main">
-          <ItemFields item={item} />
+          {narrow && ready}
           <ReviewFlags item={item} />
           <Unknowns item={item} />
-          <AiInstructions item={item} />
           {item.stage === "writing" && (
-            <p className="loading-card">
+            <p className="loading-card o-listing">
               <span className="spinner" aria-hidden="true" /> Writing this listing on the server…
             </p>
           )}
           {item.status === "done" && item.listing && (
-            <ListingEditor
-              item={item}
-              photoById={l.photoById}
-              actions={l.actions}
-              soldComps={soldComps}
-            />
+            <ListingEditor item={item} actions={l.actions} soldComps={soldComps} />
           )}
         </div>
         <div className="detail-side">
-          <PhotosPanel item={item} />
+          {!narrow && ready}
           <MarketplacesPanel item={item} />
+          <ItemFields item={item} />
+          <AiInstructions item={item} />
           <AiCost item={item} />
         </div>
       </div>

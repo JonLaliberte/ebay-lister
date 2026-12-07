@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useEffect, useState } from "react";
 import { STATUS_META, countByStatus, type ListingStatus } from "@/lib/listing-status";
 import { useLister } from "./lister-context";
 import { UsageCard } from "./UsageCard";
@@ -14,8 +15,11 @@ export function Sidebar() {
   const counts = countByStatus(items);
   const onNew = pathname === "/listings/new";
   const onListings = !onNew && (pathname === "/listings" || pathname.startsWith("/listings/"));
+  // On phones the sidebar is a top bar; status, usage and eBay open from it.
+  const [open, setOpen] = useState(false);
+  useEffect(() => setOpen(false), [pathname]);
   return (
-    <aside className="sidebar">
+    <aside className={`sidebar${open ? " open" : ""}`}>
       <Link href="/listings" className="brand">
         <span aria-hidden="true">🪄</span> Listing Writer
       </Link>
@@ -30,6 +34,17 @@ export function Sidebar() {
           Settings
         </Link>
       </nav>
+      <button
+        type="button"
+        className="side-more"
+        aria-expanded={open}
+        aria-controls="side-extra"
+        onClick={() => setOpen((o) => !o)}
+      >
+        {!ebayConnected && <span className="dot dot-warn" aria-label="eBay not connected" />}
+        {open ? "Less" : "Status"} <span aria-hidden="true">{open ? "▴" : "▾"}</span>
+      </button>
+      <div id="side-extra" className="side-extra">
       <nav aria-label="Status" className="side-status">
         <h2 className="side-title">Status</h2>
         <ul>
@@ -52,6 +67,7 @@ export function Sidebar() {
         </p>
         <Link href="/settings">{ebayConnected ? "Manage" : "Connect eBay"}</Link>
       </section>
+      </div>
     </aside>
   );
 }

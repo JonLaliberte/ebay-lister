@@ -245,12 +245,14 @@ test("upload, confirm, edit, post, and see it all after reload and on another de
     .toBe(NEW_TITLE);
 
   // So does a condition changed here during a rewrite: the text was written
-  // for the old condition.
+  // for the old condition. The fake category's only used condition is "Used",
+  // so the grade is set with the Grade select next to it.
   const { condition, ebay_condition } = (await itemsOf(page.request, uploadId))[0].listing!;
   hold = await holdRewriteAnswer(page);
   await rewriteButton.click();
   await hold.serverAnswered;
-  await page.getByLabel("Condition", { exact: true }).selectOption("FAIR");
+  await expect(page.getByLabel("Condition", { exact: true })).toHaveValue(ebay_condition!);
+  await page.getByLabel("Grade", { exact: true }).selectOption("FAIR");
   hold.release();
   await expect(changedDuringRewrite).toBeVisible();
   await expect(title).toHaveValue(NEW_TITLE);
@@ -259,7 +261,7 @@ test("upload, confirm, edit, post, and see it all after reload and on another de
     .poll(async () => (await itemsOf(page.request, uploadId))[0].listing?.condition, { timeout: 15_000 })
     .toBe("FAIR");
   await otherTabEdit(page, uploadId, { condition, ebay_condition });
-  await expect(page.getByLabel("Condition", { exact: true })).toHaveValue(condition!);
+  await expect(page.getByLabel("Grade", { exact: true })).toHaveValue(condition!);
 
   // Undo is withdrawn once another tab changes the rewritten text, so it
   // can't overwrite that edit.
@@ -381,12 +383,12 @@ test("check sold prices and use their median", async ({ page }) => {
 
   // The fake: two sales priced $35 and $40 with shipping, plus a best offer left out.
   await page.getByRole("button", { name: /^Check sold prices \(uses 1 of your monthly searches\)/ }).click();
-  await expect(page.getByText("Sold (90 days): 2 sales, $36–$40")).toBeVisible();
-  await expect(page.getByText(/1 of 100 monthly searches used/)).toBeVisible();
+  await expect(page.getByText("2 sales · $36–$40 ·")).toBeVisible();
+  await expect(page.getByText(/1\/100 searches/)).toBeVisible();
   await expect(page.getByRole("button", { name: /^Re-check sold prices \(uses 1 of your 100 monthly searches\)/ })).toBeVisible();
-  await page.getByRole("button", { name: "use median $37.50" }).click();
+  await page.getByRole("button", { name: "Use $37.50", exact: true }).click();
   await expect(page.locator(`#price-${item.id}`)).toHaveValue("37.5");
-  await page.getByText(/Inspect sold sources/).click();
+  await page.getByText("3 sales (1 best offer, left out of the range)").click();
   await expect(page.getByText(/· best offer/)).toBeVisible();
   await expect(page.getByText("All changes saved")).toBeVisible();
   await expect

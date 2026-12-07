@@ -1,3 +1,4 @@
+import { rewriteGrade } from "@/lib/condition-grade";
 import type { ListingResult } from "@/lib/types";
 
 // The listing fields "Rewrite with comps" writes from, shared by the server
@@ -16,6 +17,10 @@ export function rewriteInputs(listing: ListingResult) {
     color: listing.color,
     material: listing.material,
     condition: listing.ebay_condition || listing.condition,
+    // The seller's grade (Excellent … Fair) for a used condition. Where eBay's
+    // only used condition is a plain "Used", this is the only word on wear
+    // (lib/condition-grade.ts).
+    grade: rewriteGrade(listing),
     item_specifics: listing.item_specifics,
     key_features: listing.key_features,
     search_terms: listing.search_terms,

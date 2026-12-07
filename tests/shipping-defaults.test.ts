@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyShippingDefaults, defaultProblems, dropLabelPackage, packageFromLabel, prefillPackage, shippingDefaultNames } from "@/lib/shipping-defaults";
+import { applyShippingDefaults, defaultProblems, onDefaultPolicies, dropLabelPackage, packageFromLabel, prefillPackage, shippingDefaultNames } from "@/lib/shipping-defaults";
 import { shippingSchema } from "@/lib/validation";
 const defaults = shippingDefaultNames({
   EBAY_DEFAULT_FULFILLMENT_POLICY: "Ground Advantage ($5.00), 1 day handling",
@@ -159,4 +159,13 @@ describe("heavy shipping default", () => {
       ["fulfillmentPolicyHeavy", "Heavy shipping policy", "none"],
     ]);
   });
+});
+
+it("knows when a listing is on the default policies", () => {
+  const filled = applyShippingDefaults({}, options);
+  expect(onDefaultPolicies(filled, options)).toBe(true);
+  expect(onDefaultPolicies({ ...filled, fulfillmentPolicyId: "heavy" }, options)).toBe(false);
+  expect(onDefaultPolicies({ ...filled, locationKey: "" }, options)).toBe(false);
+  expect(onDefaultPolicies(filled, { ...options, defaults: undefined })).toBe(false);
+  expect(onDefaultPolicies(undefined, options)).toBe(false);
 });
