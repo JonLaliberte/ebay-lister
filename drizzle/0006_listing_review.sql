@@ -1,0 +1,1 @@
+ALTER TABLE `items` ADD `listing_review` longtext;

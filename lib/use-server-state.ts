@@ -16,6 +16,7 @@ export interface ClientState {
   items: Record<string, ItemView>;
   photos: Record<string, PhotoView>;
   uploads: Record<string, UploadView>;
+  reviewsEnabled: boolean;
   pausedReason: string | null;
   activeJobs: number;
 }
@@ -25,6 +26,7 @@ export const EMPTY_STATE: ClientState = {
   items: {},
   photos: {},
   uploads: {},
+  reviewsEnabled: false,
   pausedReason: null,
   activeJobs: 0,
 };
@@ -60,6 +62,7 @@ export function mergeState(prev: ClientState, next: ServerState): ClientState {
     items,
     photos,
     uploads,
+    reviewsEnabled: next.reviewsEnabled,
     pausedReason: next.pausedReason,
     activeJobs: next.activeJobs,
   };
@@ -80,6 +83,7 @@ export interface ServerStateHook {
   items: Record<string, ItemView>;
   photos: Record<string, PhotoView>;
   uploads: Record<string, UploadView>;
+  reviewsEnabled: boolean;
   pausedReason: string | null;
   activeJobs: number;
   loaded: boolean;
@@ -175,6 +179,7 @@ export function useServerState(): ServerStateHook {
     items: state.items,
     photos: state.photos,
     uploads: state.uploads,
+    reviewsEnabled: state.reviewsEnabled,
     pausedReason: state.pausedReason,
     activeJobs: state.activeJobs,
     loaded,

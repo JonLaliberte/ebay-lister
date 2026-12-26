@@ -1,6 +1,7 @@
 import type { CompsSummary, ListingResult } from "@/lib/types";
 import { fromJson, toJson } from "@/lib/server/json";
 import { getItemRow, saveCompsResult } from "@/lib/server/items";
+import { reviewModel } from "@/lib/server/settings";
 import { getProviders } from "@/lib/server/providers";
 import { PauseQueueError, RetryLaterError, StaleJobError, type Job } from "@/lib/server/queue";
 import { errorMessage, translateMissingItem } from "./shared";
@@ -36,6 +37,7 @@ export async function handle(job: Job): Promise<void> {
       item.id,
       item.listing,
       comps?.ok ? { comps: toJson(comps), compsStatus: "ready" } : { comps: null, compsStatus: "unavailable" },
+      Boolean(await reviewModel()),
     );
   });
 }

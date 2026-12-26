@@ -1,3 +1,4 @@
+import { runningReviews } from "./review-cancellation";
 import crypto from "node:crypto";
 import { and, asc, eq, gt, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -15,7 +16,7 @@ import {
 } from "@/lib/item-stage";
 import { listingSchema, type ShippingSelection } from "@/lib/validation";
 import type { AiUsage } from "@/lib/ai-usage";
-import type { ItemGroup, ListingResult, SoldCompsSummary } from "@/lib/types";
+import type { ItemGroup, ListingReview, ListingResult, SoldCompsSummary } from "@/lib/types";
 import { LOCK_KEY_PATTERN, snapshotLocks, type LockedValues } from "@/lib/listing-locks";
 import { dropLabelPackage } from "@/lib/shipping-defaults";
 
@@ -102,6 +103,7 @@ const REVISION_FIELDS = [
 // the old photo set. usage (money already spent), eBay ids and the
 // publication-attempt SKU are kept.
 const REGROUP_CLEAR = {
+  listingReview: null,
   listing: null,
   preparation: null,
   preparationError: null,
@@ -398,6 +400,14 @@ export async function updateItem(
       lastSaveId: saveId,
       updatedAt: new Date(),
     };
+    if (changes.listing || changes.aiInstructions !== undefined || changes.lockedFields) {
+      const review = fromJson<ListingReview | null>(row.listingReview, null);
+      if (review) {
+        // An autosave during pricing may contain a half-typed listing.
+        // Invalidate the fallback job too, leaving review to the seller.
+        set.listingReview = review.status === "waiting" ? null : toJson({ ...review, stale: true });
+      }
+    }
     if (changes.name !== undefined) set.name = changes.name;
     if (changes.locationNote !== undefined)
       set.locationNote = changes.locationNote;
@@ -452,17 +462,34 @@ export async function applyStage(
   fields: Partial<ItemRow> = {},
   expectedRevision?: number,
   enqueueNext?: { kind: JobKind; runAfter?: Date },
+  checkLocked?: (row: ItemRow) => void,
 ): Promise<ItemRow> {
-  return locked(async (tx) => {
+  let cancelReview: string | undefined;
+  const saved = await locked(async (tx) => {
+    cancelReview = undefined;
     const row = await lockItem(tx, id);
     if (expectedRevision !== undefined && row.revision !== expectedRevision)
       throw new StaleJobError(
         `Item ${id} changed since this job was queued (revision ${expectedRevision} → ${row.revision}).`,
       );
+    checkLocked?.(row);
     const next = nextStage(row.stage as ItemStage, event);
     if (!next)
       throw new StageError(`Can't ${event} an item that is ${row.stage}.`);
     const clean = writableFields(fields);
+    if (event === "written_ready" && clean.listingReview) {
+      // The price check normally brings this job forward. If it never saves,
+      // run without comparisons after two minutes.
+      const jobId = await enqueue("review_item", id, row.revision, new Date(Date.now() + 120_000), tx);
+      clean.listingReview = toJson({ status: "waiting", jobId });
+    }
+    if (next === "posting") {
+      const review = fromJson<ListingReview | null>(row.listingReview, null);
+      cancelReview = review?.jobId;
+      if (review?.status === "waiting" || review?.status === "pending")
+        clean.listingReview = review.problems ? toJson({ status: "done", problems: review.problems, stale: review.stale }) : null;
+    }
+    if (event === "written_ready") appendUsageUnderLock(row, clean);
     await tx
       .update(items)
       .set({
@@ -477,6 +504,15 @@ export async function applyStage(
       await enqueue(enqueueNext.kind, id, result.revision, enqueueNext.runAfter, tx);
     return result;
   });
+  if (cancelReview) runningReviews.get(cancelReview)?.abort();
+  return saved;
+}
+
+// Merge at commit time so a late review is never overwritten by a write
+// or category preparation that began before its usage arrived.
+function appendUsageUnderLock(row: ItemRow, fields: Partial<ItemRow>) {
+  if (fields.usage)
+    fields.usage = toJson([...fromJson<AiUsage[]>(row.usage, []), ...fromJson<AiUsage[]>(fields.usage, [])]);
 }
 
 function fieldsUpdate(clean: Partial<ItemRow>, bump: boolean, now: Date) {
@@ -532,7 +568,14 @@ export async function setItemFields(
       // behind another transaction's lock still stamps updatedAt at commit
       // time, not when the wait started.
       const now = new Date();
-      await tx.update(items).set(fieldsUpdate(clean, bump, now)).where(eq(items.id, id));
+      const update = { ...clean };
+      if (enqueueNext?.kind === "prepare_item" || enqueueNext?.kind === "comps_item")
+        appendUsageUnderLock(row, update);
+      if (clean.listing && clean.listing !== row.listing && row.listingReview && clean.listingReview === undefined) {
+        const review = fromJson<ListingReview | null>(row.listingReview, null);
+        if (review) update.listingReview = toJson({ ...review, stale: true });
+      }
+      await tx.update(items).set(fieldsUpdate(update, bump, now)).where(eq(items.id, id));
       const updated = await readItem(tx, id);
       if (enqueueNext) await enqueue(enqueueNext.kind, id, updated.revision, enqueueNext.runAfter, tx);
       return updated;
@@ -570,6 +613,7 @@ export async function saveCompsResult(
   id: string,
   pricedListing: string,
   fields: Pick<Partial<ItemRow>, "comps" | "compsStatus">,
+  reviewEnabled: boolean,
 ): Promise<void> {
   await locked(async (tx) => {
     const row = await lockItem(tx, id);
@@ -577,10 +621,76 @@ export async function saveCompsResult(
       throw new StaleJobError(`Item ${row.sku} no longer wants this price check (${row.compsStatus}).`);
     if (row.listing !== pricedListing)
       throw new StaleJobError(`Item ${row.sku}'s listing changed during the price check.`);
+    // Only the first price check after writing consumes the waiting marker.
+    const review = fromJson<ListingReview | null>(row.listingReview, null);
+    const listingReview = review?.status === "waiting"
+      ? reviewEnabled ? await pendingReview(tx, row) : null
+      : row.listingReview;
     await tx
       .update(items)
-      .set({ comps: fields.comps ?? null, compsStatus: fields.compsStatus ?? null, updatedAt: new Date() })
+      .set({ ...fields, listingReview, updatedAt: new Date() })
       .where(eq(items.id, id));
+  });
+}
+
+async function pendingReview(tx: Tx, row: ItemRow, previous?: ListingReview) {
+  const jobId = await enqueue("review_item", row.id, row.revision, undefined, tx);
+  return toJson({ ...previous, status: "pending", jobId });
+}
+
+export async function requestReview(id: string): Promise<void> {
+  await locked(async (tx) => {
+    const row = await lockItem(tx, id);
+    if (!row.listing || (row.stage !== "ready" && row.stage !== "post_error"))
+      throw new StageError("Only a written draft can be reviewed.");
+    const previous = fromJson<ListingReview | undefined>(row.listingReview, undefined);
+    if (previous?.status === "pending") return;
+    const listingReview = await pendingReview(tx, row, previous);
+    await tx.update(items).set({ listingReview, updatedAt: new Date() }).where(eq(items.id, id));
+  });
+}
+
+// Fence the paid call on disk before sending it. A reclaimed job cannot
+// spend again even if the worker died before saving the answer.
+export async function startReview(id: string, jobId: string): Promise<ItemRow | null> {
+  return locked(async (tx) => {
+    const row = await lockItem(tx, id);
+    const review = fromJson<ListingReview | null>(row.listingReview, null);
+    if (review?.jobId !== jobId || !["ready", "post_error"].includes(row.stage)) return null;
+    if (review.started) throw new StageError("Review already attempted.");
+    await tx.update(items).set({
+      listingReview: toJson({ ...review, status: "pending", started: true }),
+      updatedAt: new Date(),
+    }).where(eq(items.id, id));
+    return row;
+  });
+}
+
+// Never bump the editor revision or replace the listing. A rewrite/regroup
+// clears the job id. Edits while the model was reading make its answer stale.
+export async function finishReview(
+  id: string, jobId: string, result: ListingReview | null, source?: ItemRow, usage: AiUsage[] = [],
+): Promise<void> {
+  await locked(async (tx) => {
+    const row = await lockItem(tx, id);
+    const pending = fromJson<ListingReview | null>(row.listingReview, null);
+    const previous = fromJson<AiUsage[]>(row.usage, []);
+    const addUsage = usage.length && !previous.some((u) => u.reviewJobId === jobId);
+    const costs = addUsage
+      ? { usage: toJson([...previous, ...usage.map((u) => ({ ...u, reviewJobId: jobId }))]) }
+      : {};
+    if (pending?.jobId !== jobId) {
+      if (addUsage) await tx.update(items).set({ ...costs, updatedAt: new Date() }).where(eq(items.id, id));
+      return;
+    }
+    const stale = source
+      ? source.listing !== row.listing || source.locks !== row.locks || source.aiInstructions !== row.aiInstructions
+      : pending.stale;
+    await tx.update(items).set({
+      listingReview: toJson(result && { problems: pending.problems, ...result, stale }),
+      ...costs,
+      updatedAt: new Date(),
+    }).where(eq(items.id, id));
   });
 }
 

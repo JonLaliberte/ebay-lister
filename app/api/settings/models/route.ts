@@ -9,7 +9,9 @@ import { errorResponse, jsonError, readJson } from "@/lib/server/http";
 async function current() {
   const sortModel = await getSetting<string | null>("sort_model", null);
   const analysisModel = await getSetting<string | null>("analysis_model", null);
+  const reviewModel = await getSetting<string | null>("review_model", null);
   return {
+    ...(reviewModel ? { reviewModel } : {}),
     ok: true,
     ...(sortModel ? { sortModel } : {}),
     ...(analysisModel ? { analysisModel } : {}),
@@ -31,18 +33,19 @@ export async function PUT(req: NextRequest) {
   if (denied) return denied;
   const body = await readJson(req);
   if (!body || typeof body !== "object" || Array.isArray(body))
-    return jsonError(400, "INVALID", "Send { sortModel?, analysisModel? }.");
-  const { sortModel, analysisModel, ...extra } = body as Record<
+    return jsonError(400, "INVALID", "Send { sortModel?, analysisModel?, reviewModel? }.");
+  const { sortModel, analysisModel, reviewModel, ...extra } = body as Record<
     string,
     unknown
   >;
   if (Object.keys(extra).length > 0)
-    return jsonError(400, "INVALID", "Send { sortModel?, analysisModel? }.");
-  for (const model of [sortModel, analysisModel]) {
+    return jsonError(400, "INVALID", "Send { sortModel?, analysisModel?, reviewModel? }.");
+  for (const model of [sortModel, analysisModel, reviewModel === "off" ? null : reviewModel]) {
     if (model !== undefined && model !== null && !isAllowedModel(model))
       return jsonError(400, "INVALID_MODEL", "That model isn't allowed.");
   }
   try {
+    if (reviewModel !== undefined) await setSetting("review_model", reviewModel);
     if (sortModel !== undefined) await setSetting("sort_model", sortModel);
     if (analysisModel !== undefined)
       await setSetting("analysis_model", analysisModel);

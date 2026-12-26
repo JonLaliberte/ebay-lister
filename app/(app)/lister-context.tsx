@@ -61,6 +61,7 @@ const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 export interface Lister {
   loaded: boolean;
   error: string | null;
+  reviewsEnabled: boolean;
   pausedReason: string | null;
   activeJobs: number;
   refresh: () => Promise<void>;
@@ -693,6 +694,15 @@ export function ListerProvider({ children }: { children: ReactNode }) {
     onPost: (id) => void post(id),
     onConfirm: (id) => void confirm(id),
     onPrepare: prepare,
+    onReview: async (id) => {
+      clearNotice(id);
+      try {
+        if (!(await saver.flush(id))) throw new Error(UNSAVED_MESSAGE);
+        await act(apiPost(`/api/items/${id}/review`), "Could not start the review.");
+      } catch (e) {
+        notify(id, errorText(e));
+      }
+    },
     onRecheckPrices: recheckPrices,
     onCheckSoldPrices: checkSoldPrices,
     onRewriteWithComps: rewriteWithComps,
@@ -702,6 +712,7 @@ export function ListerProvider({ children }: { children: ReactNode }) {
   const value: Lister = {
     loaded: server.loaded,
     error: server.error,
+    reviewsEnabled: server.reviewsEnabled,
     pausedReason: server.pausedReason,
     activeJobs: server.activeJobs,
     refresh,

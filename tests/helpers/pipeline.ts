@@ -99,6 +99,7 @@ export function testProviders(overrides: Partial<Providers> = {}): Providers {
     }),
     comps: async (listing) => sampleComps(listing.title),
     soldComps: async (listing) => sampleSoldComps(listing.title),
+    review: async () => ({ problems: [], usage: [usage("review")] }),
     rewrite: async (listing) => ({
       title: `${listing.title} rewritten`,
       description: `${listing.description} Rewritten.`,

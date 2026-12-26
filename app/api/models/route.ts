@@ -1,9 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { accessDenied } from "@/lib/api-guard";
 import { getClient } from "@/lib/openai";
-import { isAllowedModel } from "@/lib/models";
+import { isAllowedModel, REVIEW_MODEL } from "@/lib/models";
 
 const MODELS: Record<string, { displayName: string; description: string }> = {
+  [REVIEW_MODEL]: {
+    displayName: "GPT-6.3 Astra",
+    description: "Recommended for reviewing finished listings.",
+  },
   "gpt-6-astra": {
     displayName: "GPT-6 Astra",
     description: "Most capable model — best for rare or complex items. Premium pricing.",
@@ -31,6 +35,7 @@ export interface ModelOption {
 interface ModelsPayload {
   sortModels: ModelOption[];
   analysisModels: ModelOption[];
+  reviewModels: ModelOption[];
 }
 
 let cache: ModelsPayload | null = null;
@@ -58,7 +63,10 @@ function buildPayload(ids: string[]): ModelsPayload {
   if (sortModels.length && !sortModels.some((m) => m.isDefault)) sortModels[0].isDefault = true;
   if (analysisModels.length && !analysisModels.some((m) => m.isDefault)) analysisModels[0].isDefault = true;
 
-  return { sortModels, analysisModels };
+  const reviewModels = [...new Set([REVIEW_MODEL, ...usable])].filter(isAllowedModel)
+    .map((id) => ({ ...toOption(id), isDefault: id === REVIEW_MODEL }));
+  reviewModels.push({ id: "off", displayName: "Off", description: "Skip listing reviews.", isDefault: !isAllowedModel(REVIEW_MODEL) });
+  return { sortModels, analysisModels, reviewModels };
 }
 
 // Used when the OpenAI models API call fails or returns nothing usable.

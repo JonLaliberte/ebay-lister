@@ -9,6 +9,7 @@ import {
 } from "@/lib/server/items";
 import {
   InvalidUploadPhotoError,
+  PhotoClaimedError,
   PhotoTooLargeError,
   UploadClosedError,
   UploadNotFoundError,
@@ -50,6 +51,8 @@ export function errorResponse(context: string, e: unknown): NextResponse {
     return jsonError(409, "CLOSED", e.message);
   if (e instanceof PhotoTooLargeError)
     return jsonError(413, "TOO_LARGE", e.message);
+  if (e instanceof PhotoClaimedError)
+    return jsonError(400, "PHOTO_CLAIMED", e.message);
   if (e instanceof InvalidUploadPhotoError)
     return jsonError(400, "INVALID_PHOTO", e.message);
   return safeErrorResponse(

@@ -58,6 +58,7 @@ export async function handle(job: Job): Promise<void> {
           ? { shipping: toJson(prefilled) }
           : {}),
         usage: toJson(result.usage),
+        listingReview: null,
         preparation: null,
         preparationError: null,
         comps: null,

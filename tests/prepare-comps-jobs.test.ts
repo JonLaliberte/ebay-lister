@@ -14,12 +14,14 @@ import {
   testProviders,
   usage,
 } from "./helpers/pipeline";
+import { currentUsage } from "@/lib/ai-usage";
+import * as itemStore from "@/lib/server/items";
 import { getDb } from "@/lib/server/db";
 import { items } from "@/lib/server/schema";
 import { confirmItems, deleteItem, getItemRow, updateItem } from "@/lib/server/items";
 import { drainQueue } from "@/lib/server/worker";
 import { setProvidersForTest } from "@/lib/server/providers";
-import { enqueue } from "@/lib/server/queue";
+import { enqueue, RetryLaterError } from "@/lib/server/queue";
 import { registerAllHandlers } from "@/lib/server/jobs";
 import { fromJson } from "@/lib/server/json";
 import type { CompsSummary, ListingResult, PreparedCategory } from "@/lib/types";
@@ -58,7 +60,7 @@ describe.skipIf(!hasTestDb)("prepare_item and comps_item jobs", () => {
     const start = (await getItemRow(itemId))!.revision;
     await confirmItems([itemId]);
 
-    expect(await drainQueue()).toBe(3);
+    expect(await drainQueue()).toBe(4);
 
     const row = (await getItemRow(itemId))!;
     expect(row.stage).toBe("ready");
@@ -67,12 +69,56 @@ describe.skipIf(!hasTestDb)("prepare_item and comps_item jobs", () => {
     expect(row.preparationError).toBeNull();
     expect(row.compsStatus).toBe("ready");
     expect(fromJson<CompsSummary | null>(row.comps, null)?.median).toBe(42);
-    expect(fromJson(row.usage, [])).toEqual([usage("analyze"), usage("prepare")]);
+    expect(fromJson(row.usage, [])).toEqual([usage("analyze"), usage("prepare"), expect.objectContaining(usage("review"))]);
     // Written once and prepared once; the price check does not count.
     expect(row.revision).toBe(start + 2);
     expect(prepareCalls).toEqual([{ listing: sampleListing(), imageCount: 2 }]);
     const [comps] = await jobsFor(itemId, "comps_item");
     expect(comps.subjectRevision).toBe(row.revision);
+  });
+
+  it("reviews once without comps after two minutes of price-check backoff", async () => {
+    const review = vi.fn(testProviders().review);
+    setProvidersForTest(testProviders({
+      review, comps: async () => { throw new RetryLaterError("Later", 600_000); },
+    }));
+    const { itemId } = await makeItemWithPhotos(1);
+    await confirmItems([itemId]);
+    await drainQueue();
+    expect(review).not.toHaveBeenCalled();
+    await drainQueue({ now: () => new Date(Date.now() + 121_000) });
+    expect(review).toHaveBeenCalledTimes(1);
+    expect(review.mock.calls[0][0].comps).toBeUndefined();
+  });
+
+  it("reuses the paid response after a transient save failure", async () => {
+    const review = vi.fn(testProviders().review);
+    setProvidersForTest(testProviders({ review }));
+    const { itemId } = await makeItemWithPhotos(1);
+    await confirmItems([itemId]);
+    const save = vi.spyOn(itemStore, "finishReview").mockRejectedValueOnce(new Error("DB unavailable"));
+    try {
+      await drainQueue();
+      await drainQueue({ now: () => new Date(Date.now() + 60_000) });
+      expect(review).toHaveBeenCalledTimes(1);
+      expect(save).toHaveBeenCalledTimes(2);
+      expect(fromJson((await getItemRow(itemId))!.listingReview, null)).toMatchObject({ status: "done" });
+    } finally {
+      save.mockRestore();
+    }
+  });
+
+  it("keeps usage on the item when review parsing fails", async () => {
+    setProvidersForTest(testProviders({ review: async () => {
+      currentUsage().push(usage("review"));
+      throw new Error("Malformed output");
+    } }));
+    const { itemId } = await makeItemWithPhotos(1);
+    await confirmItems([itemId]);
+    await drainQueue();
+    const row = (await getItemRow(itemId))!;
+    expect(fromJson(row.listingReview, null)).toMatchObject({ status: "failed" });
+    expect(fromJson(row.usage, [])).toContainEqual(expect.objectContaining(usage("review")));
   });
 
   it("marks the item ready with the preparation error when preparation fails", async () => {
@@ -95,7 +141,7 @@ describe.skipIf(!hasTestDb)("prepare_item and comps_item jobs", () => {
     expect(row.preparationError).toBe("Category specifics or conditions could not be loaded. Connect eBay and retry.");
     expect(row.preparation).toBeNull();
     expect(fromJson<ListingResult | null>(row.listing, null)).toEqual(sampleListing());
-    expect(fromJson(row.usage, [])).toEqual([usage("analyze"), usage("prepare")]);
+    expect(fromJson(row.usage, [])).toEqual([usage("analyze"), usage("prepare"), expect.objectContaining(usage("review"))]);
     expect(row.compsStatus).toBe("ready");
   });
 
@@ -166,6 +212,7 @@ describe.skipIf(!hasTestDb)("prepare_item and comps_item jobs", () => {
 
     const row = (await getItemRow(itemId))!;
     expect(compsCalls).toBe(0);
+    expect(row.listingReview).toBeNull();
     expect(row.compsStatus).toBe("stale");
     expect(row.comps).toBeNull();
     const [job] = await jobsFor(itemId, "comps_item");

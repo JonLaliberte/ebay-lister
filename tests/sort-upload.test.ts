@@ -101,6 +101,7 @@ const fakeProviders: Providers = {
   prepare: unused,
   comps: unused,
   soldComps: unused,
+  review: unused,
   rewrite: unused,
   ebayAccessToken: unused,
   uploadPhotos: unused,

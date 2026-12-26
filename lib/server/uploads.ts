@@ -25,6 +25,9 @@ export class UploadNotFoundError extends Error {} // → 404
 export class UploadClosedError extends Error {} // upload no longer accepting photos → 409
 export class PhotoTooLargeError extends Error {} // → 413
 export class InvalidUploadPhotoError extends Error {} // bad id, empty body, id of another upload → 400
+// The photo already arrived in another upload → 400 with its own code, so a
+// phone resending a shot whose first answer was lost knows it is safe here.
+export class PhotoClaimedError extends InvalidUploadPhotoError {}
 
 function mediaTypeOf(contentType: string): string {
   const t = contentType.split(";")[0].trim().toLowerCase();
@@ -51,9 +54,7 @@ function assertPhotoClaimable(
   uploadId: string,
 ): void {
   if (existing && existing.uploadId !== uploadId)
-    throw new InvalidUploadPhotoError(
-      "That photo id belongs to another upload.",
-    );
+    throw new PhotoClaimedError("That photo id belongs to another upload.");
 }
 
 /**

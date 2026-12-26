@@ -2,7 +2,9 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
+import { FailedShots } from "@/app/CapturePanel";
+import { captureSession, useCaptureSession } from "@/lib/capture-session";
 import { useUploadRunner } from "@/lib/upload-runner";
 import { useLister } from "./lister-context";
 import { Sidebar } from "./Sidebar";
@@ -31,6 +33,53 @@ function UploadStatus() {
   );
 }
 
+// Keeps the "Take photos" session going on every screen: picks it up after a
+// reload, notices when its upload was finished elsewhere, and shows it on the
+// screens that don't have its panel.
+function CaptureStatus() {
+  const l = useLister();
+  const { refresh, flush } = l;
+  const { open, uploadId, itemId, shots, finishing, completing, error } = useCaptureSession();
+  const pathname = usePathname();
+  useEffect(() => {
+    // Attaching photos bumps the listing's revision, so an edit still waiting
+    // to be saved would be refused as a conflict; save it first.
+    captureSession().setBeforeComplete(flush);
+    void captureSession().restore();
+    return captureSession().onServerChange(() => void refresh());
+  }, [refresh, flush]);
+  const state = l.uploads.find((u) => u.id === uploadId)?.state;
+  useEffect(() => {
+    if (uploadId && state && state !== "uploading") captureSession().closedOnServer(uploadId);
+  }, [uploadId, state]);
+
+  const home = itemId ? `/listings/${itemId}` : "/listings/new";
+  // Deleted while the session was open: its page, and the panel there, are gone.
+  const listingGone = itemId !== null && l.loaded && !l.itemById.has(itemId);
+  if (!open || (pathname === home && !listingGone)) return null;
+  const waiting = shots.filter((s) => s.state !== "done").length;
+  return (
+    <div className="note" role="status" aria-label="Taking photos">
+      {finishing ? "Finishing" : "You have"} an open batch of {shots.length} photo
+      {shots.length === 1 ? "" : "s"}
+      {itemId ? " for a listing" : ""}
+      {waiting ? `, ${waiting} not sent yet` : ""}.{" "}
+      {listingGone ? (
+        <>That listing was deleted; tap Done and its photos go to the inbox on New listing. </>
+      ) : (
+        <Link href={home}>{finishing ? "See it" : "Continue taking photos"}</Link>
+      )}{" "}
+      {!finishing && !completing && (
+        <button type="button" className="btn-ghost" onClick={() => captureSession().finish()}>
+          Done
+        </button>
+      )}
+      {error && <p role="alert">{error}</p>}
+      <FailedShots />
+    </div>
+  );
+}
+
 export function AppShell({ children }: { children: ReactNode }) {
   const { loaded, error, pausedReason, message, setMessage, resume } = useLister();
   return (
@@ -53,6 +102,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           </p>
         )}
         <UploadStatus />
+        <CaptureStatus />
         {message && (
           <p className={`note${message.ok ? "" : " note-error"}`} role={message.ok ? "status" : "alert"}>
             {message.text}{" "}

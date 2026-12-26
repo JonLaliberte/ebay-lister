@@ -957,6 +957,59 @@ textarea {
   width: 100%;
 }
 
+/* Taking photos one at a time: offered where there is a phone-style camera. */
+.capture {
+  margin: 1rem 0;
+}
+
+.capture-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.capture-buttons .btn {
+  flex: 1 1 9rem;
+  justify-content: center;
+  margin-left: 0;
+  min-height: 3.5rem;
+}
+
+.capture-buttons .btn-primary {
+  flex-grow: 2;
+}
+
+.capture-shots {
+  list-style: none;
+  margin: 0.75rem 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(4.5rem, 1fr));
+  gap: 0.5rem;
+  max-height: 16rem;
+  overflow-y: auto;
+  font-size: 0.75rem;
+  text-align: center;
+}
+
+.capture-shots img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
+  border-radius: var(--radius-sm);
+}
+
+.capture-shots .failed {
+  color: var(--color-danger);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .capture-start {
+    display: none;
+  }
+}
+
 .upload-list {
   list-style: none;
   margin: 0.75rem 0 0;
@@ -1300,6 +1353,7 @@ textarea {
 }
 .price-suggestion { margin: 0 0 0.35rem; font-size: 0.9rem; color: var(--color-ink-soft); display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; }
 .price-suggestion b { color: var(--color-ink); }
+.price-search-links { display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; font-size: 0.85rem; }
 .comps { border-top: 1px solid var(--color-border); }
 .comp {
   display: grid; grid-template-columns: 8.5rem minmax(0, 1fr) auto;
@@ -1369,6 +1423,9 @@ textarea {
 .package-grid input { width: 100%; padding: 0.45rem 0.6rem; border: 1px solid var(--color-border); border-radius: var(--radius-sm); }
 
 /* Side column */
+.listing-review { margin-top: 0.85rem; font-size: 0.9rem; overflow-wrap: anywhere; }
+.listing-review p { margin: 0.4rem 0; }
+.listing-review .btn { display: block; margin-top: 0.5rem; }
 .ready-card ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.35rem; font-size: 0.9rem; }
 .ready-card li { display: flex; gap: 0.5rem; align-items: baseline; }
 .ready-card li::before { width: 1rem; flex: none; font-weight: 700; }

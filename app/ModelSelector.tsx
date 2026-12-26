@@ -6,12 +6,14 @@ import type { ModelOption } from "@/app/api/models/route";
 
 interface ModelsPayload {
   sortModels: ModelOption[];
+  reviewModels: ModelOption[];
   analysisModels: ModelOption[];
 }
 
 // Saved on the server so the background worker uses the same choice.
 interface SavedModels {
   sortModel?: string;
+  reviewModel?: string;
   analysisModel?: string;
 }
 
@@ -26,6 +28,7 @@ export function ModelSelector() {
   const [loadError, setLoadError] = useState(false);
   const [saveError, setSaveError] = useState("");
   const [sortModel, setSortModel] = useState("");
+  const [reviewModel, setReviewModel] = useState("");
   const [analysisModel, setAnalysisModel] = useState("");
   // What the server holds, to fall back to when a save fails.
   const saved = useRef<SavedModels>({});
@@ -44,6 +47,7 @@ export function ModelSelector() {
         saved.current = stored;
         setModels(data);
         setSortModel(choose(data.sortModels, stored.sortModel));
+        setReviewModel(choose(data.reviewModels, stored.reviewModel));
         setAnalysisModel(choose(data.analysisModels, stored.analysisModel));
       })
       .catch(() => {
@@ -68,6 +72,8 @@ export function ModelSelector() {
       if (!models) return;
       if (changes.sortModel !== undefined)
         setSortModel(choose(models.sortModels, saved.current.sortModel));
+      if (changes.reviewModel !== undefined)
+        setReviewModel(choose(models.reviewModels, saved.current.reviewModel));
       if (changes.analysisModel !== undefined)
         setAnalysisModel(
           choose(models.analysisModels, saved.current.analysisModel),
@@ -163,6 +169,23 @@ export function ModelSelector() {
             {analysisDesc && (
               <span className="field-hint model-hint">{analysisDesc}</span>
             )}
+          </div>
+          <div className="field">
+            <label htmlFor="review-model">Listing Review Model</label>
+            <select id="review-model" className="model-select" disabled={!models}
+              value={reviewModel} onChange={(e) => {
+                setReviewModel(e.target.value);
+                void save({ reviewModel: e.target.value });
+              }}>
+              {models?.reviewModels.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.displayName}{m.isDefault ? " (default)" : ""}
+                </option>
+              ))}
+            </select>
+            <span className="field-hint model-hint">
+              {reviewModel === "off" ? "Skip listing reviews." : "Checks each new listing after pricing. Edits only get another review on request."}
+            </span>
           </div>
         </div>
       )}

@@ -44,6 +44,7 @@ export const items = mysqlTable("items", {
   listing: longtext("listing"),                          // ListingResult JSON
   preparation: longtext("preparation"),                  // PreparedCategory JSON
   preparationError: text("preparation_error"),
+  listingReview: longtext("listing_review"),             // ListingReview JSON
   comps: longtext("comps"),                              // CompsSummary JSON
   compsStatus: varchar("comps_status", { length: 16 }),  // "loading" | "ready" | "unavailable" | "stale"
   soldComps: longtext("sold_comps"),                     // SoldCompsSummary JSON; kept across edits

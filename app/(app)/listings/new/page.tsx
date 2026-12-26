@@ -4,6 +4,7 @@ import Link from "next/link";
 import { InboxPanel } from "@/app/InboxPanel";
 import { ReviewBoard } from "@/app/ReviewBoard";
 import { UploadPanel, UploadStatusList } from "@/app/UploadPanel";
+import { useCaptureSession } from "@/lib/capture-session";
 import { inboxPhotos } from "@/lib/item-filters";
 import { useUploadRunner } from "@/lib/upload-runner";
 import { useLister } from "../../lister-context";
@@ -12,6 +13,7 @@ export default function NewListingPage() {
   const l = useLister();
   // This tab's own upload shows in the panel, not as an unfinished upload.
   const { uploadId: activeUploadId } = useUploadRunner();
+  const { uploadId: captureUploadId } = useCaptureSession();
   return (
     <div className="page">
       <p className="breadcrumb">
@@ -25,7 +27,7 @@ export default function NewListingPage() {
         confirm each grouping and it writes the listing.
       </p>
       <UploadPanel />
-      <UploadStatusList uploads={l.uploads} activeUploadId={activeUploadId} onFinish={l.finishUpload} />
+      <UploadStatusList uploads={l.uploads} activeUploadIds={[activeUploadId, captureUploadId]} onFinish={l.finishUpload} />
       {l.reviewUploads.map((u) => (
         <ReviewBoard
           key={u.id}

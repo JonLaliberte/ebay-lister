@@ -14,6 +14,8 @@ export class UploadPutError extends Error {
   constructor(
     message: string,
     public retryable: boolean,
+    public status = 0, // 0: no answer from the server
+    public code = "",
   ) {
     super(message);
   }
@@ -53,22 +55,33 @@ export function isRetryableStatus(status: number): boolean {
   return status === 0 || status === 408 || status === 429 || status >= 500;
 }
 
-// XMLHttpRequest rather than fetch: only XHR reports upload progress.
+// XMLHttpRequest rather than fetch: only XHR reports upload progress. With
+// `stallMs`, a request that makes no progress for that long is given up.
 export function putPhoto(
   uploadId: string,
   photoId: string,
   file: Blob,
   contentType: string,
   onProgress: (loaded: number, total: number) => void,
+  stallMs?: number,
 ): Promise<void> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
+    let stall: ReturnType<typeof setTimeout> | undefined;
+    const watchStall = () => {
+      clearTimeout(stall);
+      if (stallMs) stall = setTimeout(() => xhr.abort(), stallMs);
+    };
+    xhr.onloadend = () => clearTimeout(stall);
+    xhr.onabort = () =>
+      reject(new UploadPutError("The connection stalled while uploading.", true));
     xhr.open(
       "PUT",
       `/api/uploads/${encodeURIComponent(uploadId)}/photos/${encodeURIComponent(photoId)}`,
     );
     xhr.setRequestHeader("Content-Type", contentType);
     xhr.upload.onprogress = (e) => {
+      watchStall();
       if (e.lengthComputable) onProgress(e.loaded, e.total);
     };
     xhr.onload = () => {
@@ -77,16 +90,19 @@ export function putPhoto(
         return;
       }
       let message = `Upload failed (${xhr.status}).`;
+      let code = "";
       try {
-        const body = JSON.parse(xhr.responseText) as { error?: unknown };
+        const body = JSON.parse(xhr.responseText) as { error?: unknown; code?: unknown };
         if (typeof body.error === "string" && body.error) message = body.error;
+        if (typeof body.code === "string") code = body.code;
       } catch {
         /* not JSON */
       }
-      reject(new UploadPutError(message, isRetryableStatus(xhr.status)));
+      reject(new UploadPutError(message, isRetryableStatus(xhr.status), xhr.status, code));
     };
     xhr.onerror = () =>
       reject(new UploadPutError("Network error while uploading.", true));
+    watchStall();
     xhr.send(file);
   });
 }

@@ -66,6 +66,8 @@ export function applyChanges<T extends ItemView>(
   changes: ItemChanges,
 ): T {
   const next: T = { ...item, ...changes };
+  if (item.listingReview && (changes.listing || changes.aiInstructions !== undefined || changes.lockedFields))
+    next.listingReview = { ...item.listingReview, stale: true };
   // Editing the listing makes the price check stale (old numbers stay
   // visible), exactly as the server's updateItem does: only when there are
   // comps, or a check that is done or in flight.

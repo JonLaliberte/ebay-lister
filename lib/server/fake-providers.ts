@@ -47,6 +47,9 @@ function usage(stage: string, model: string | undefined): AiUsage[] {
 const skuNumber = (sku: string) => Number(sku.replace(/\D/g, "")) || 0;
 
 export const fakeProviders: Providers = {
+  async review(_item, _images, model) {
+    return { problems: [], usage: usage("review", model) };
+  },
   // One item per two photos, in upload order: [0,1] → item-1, [2,3] → item-2.
   async sortPhotos(images: WireImage[]): Promise<SortResult> {
     const groups: SortResult["groups"] = [];

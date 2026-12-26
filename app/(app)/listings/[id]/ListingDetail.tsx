@@ -4,7 +4,9 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useSyncExternalStore } from "react";
 import { CrossListPanel } from "@/app/CrossListPanel";
+import { CapturePanel } from "@/app/CapturePanel";
 import { UploadProgress } from "@/app/UploadPanel";
+import { useCaptureSession } from "@/lib/capture-session";
 import { formatTokens, formatUsd } from "@/lib/format";
 import { clientIssues, listingEditable } from "@/lib/item-filters";
 import { isBusy, isEditable } from "@/lib/item-stage";
@@ -211,6 +213,44 @@ function Unknowns({ item }: { item: ItemView }) {
 }
 
 // What blocks posting, next to the Post button, and what is already done.
+function ReviewChecklist({ item }: { item: ItemView }) {
+  const { actions, reviewsEnabled } = useLister();
+  if (!reviewsEnabled) return null;
+  const review = item.listingReview;
+  const busy = review?.status === "waiting" || review?.status === "pending";
+  const problems = review?.problems ?? [];
+  return (
+    <div className="listing-review" aria-live="polite">
+      <strong>Listing review</strong>
+      {busy ? (
+        <p>{review.status === "waiting" ? "Waiting for the price check…" : "Reviewing…"}</p>
+      ) : review && review.status !== "done" && (
+        <p>{review.status === "timeout" ? "Review timed out." : "Review failed."} You can still post.</p>
+      )}
+      {(review?.status === "done" || problems.length > 0) && review && (
+        <>
+          {review.stale && <p>Reviewed before your last edit</p>}
+          {!problems.length && !review.stale && <p>Approved</p>}
+          {problems.map((p, index) => (
+            <p key={index}>
+              <strong>{p.level === "must fix" ? "Must fix" : "Worth checking"} · {p.field}</strong>
+              <br />{p.problem}<br />Suggested fix: {p.fix}
+            </p>
+          ))}
+          {problems.some((p) => p.level === "must fix") && (
+            <p className="help">Post all ready skips this listing. You can still post it individually.</p>
+          )}
+        </>
+      )}
+      {review?.status !== "pending" && (!review || review.stale || review.status !== "done") && (
+        <button type="button" className="btn btn-ghost" onClick={() => void actions.onReview(item.id)}>
+          {!review || review.status === "waiting" ? "Review listing" : "Review again"}
+        </button>
+      )}
+    </div>
+  );
+}
+
 function ReadyToPost({ item, issues }: { item: ItemView; issues: string[] }) {
   const listing = item.listing;
   if (!listing || !listingEditable(item)) return null;
@@ -249,6 +289,7 @@ function ReadyToPost({ item, issues }: { item: ItemView; issues: string[] }) {
         ))}
       </ul>
       {!issues.length && <p className="help">Everything eBay needs is filled in.</p>}
+      <ReviewChecklist item={item} />
     </section>
   );
 }
@@ -296,13 +337,14 @@ function PhotosPanel({ item }: { item: ItemView }) {
   const l = useLister();
   const inputRef = useRef<HTMLInputElement>(null);
   const upload = useUploadRunner();
+  const capture = useCaptureSession();
   const editable = isEditable(item.stage);
   const last = item.photoIds.length - 1;
   const ours = upload.itemId === item.id;
-  // This item's uploads on the server, apart from the one this tab is still
-  // sending (UploadProgress shows that one).
+  // This item's uploads on the server, apart from the ones this tab is still
+  // sending (UploadProgress and CapturePanel show those).
   const serverUploads = l.uploads.filter(
-    (u) => u.itemId === item.id && u.id !== upload.uploadId,
+    (u) => u.itemId === item.id && u.id !== upload.uploadId && u.id !== capture.uploadId,
   );
   const adding = serverUploads
     .filter((u) => u.state === "sorting")
@@ -321,15 +363,13 @@ function PhotosPanel({ item }: { item: ItemView }) {
     }
     await uploadRunner().start(files, item.id);
   };
+  const confirmAdding = () =>
+    !item.listing ||
+    window.confirm(
+      `Adding photos sends ${item.sku} back to review and clears its written listing (locked 🔒 fields are kept). It is written again after you confirm. Add photos?`,
+    );
   const choose = () => {
-    if (
-      item.listing &&
-      !window.confirm(
-        `Adding photos sends ${item.sku} back to review and clears its written listing (locked 🔒 fields are kept). It is written again after you confirm. Add photos?`,
-      )
-    )
-      return;
-    inputRef.current?.click();
+    if (confirmAdding()) inputRef.current?.click();
   };
   return (
     <section className="card o-photos" aria-labelledby="photos-heading">
@@ -361,6 +401,11 @@ function PhotosPanel({ item }: { item: ItemView }) {
           }}
         />
       </div>
+      <CapturePanel
+        itemId={item.id}
+        disabled={!editable}
+        confirmStart={confirmAdding}
+      />
       {ours && <UploadProgress upload={upload} forItem />}
       {adding > 0 && (
         <p className="note" role="status">
@@ -477,7 +522,7 @@ function AiCost({ item }: { item: ItemView }) {
   const usd = usage.reduce((n, u) => n + (u.estimatedUsd ?? 0), 0);
   return (
     <p className="footnote o-cost">
-      AI cost for the latest write of this listing (including rewrites): {formatTokens(tokens)} tokens (≈{formatUsd(usd)}).
+      AI cost for this item (including rewrites and reviews): {formatTokens(tokens)} tokens (≈{formatUsd(usd)}).
     </p>
   );
 }
@@ -497,7 +542,7 @@ function useNarrow(): boolean {
   );
 }
 
-export function ListingDetail({ id, soldComps }: { id: string; soldComps: boolean }) {
+export function ListingDetail({ id, soldComps, ebayMarketplaceId }: { id: string; soldComps: boolean; ebayMarketplaceId: string }) {
   const l = useLister();
   const router = useRouter();
   const narrow = useNarrow();
@@ -580,7 +625,7 @@ export function ListingDetail({ id, soldComps }: { id: string; soldComps: boolea
             </p>
           )}
           {item.status === "done" && item.listing && (
-            <ListingEditor item={item} actions={l.actions} soldComps={soldComps} />
+            <ListingEditor item={item} actions={l.actions} soldComps={soldComps} ebayMarketplaceId={ebayMarketplaceId} />
           )}
         </div>
         <div className="detail-side">

@@ -42,6 +42,11 @@ later changes. The main differences:
   the listing. The upload is the only step that needs the tab open; you can
   move to other screens while it runs. Sorting, writing, price checks and
   posting carry on on the server after you close the tab.
+- **Take photo** (on a phone, on New listing and on a listing's page) — take
+  photos one at a time with the phone's camera. They all go into one open
+  batch (or that listing) until you tap **Done**, which sorts them once.
+  Photos not sent yet are saved on the phone and sent when the connection
+  returns, also after a reload.
 - **A listing's page** — edit title, price, condition, size, description and
   photos (changes save as you type), post it, delete it, and track
   cross-listing. With `SOLDCOMPS_API_KEY` set, "Check sold prices" adds
@@ -281,7 +286,7 @@ LISTER_IMAGE=$(cat .deployed-image) docker compose --env-file .env.production \
 | `EBAY_RU_NAME` | for posting | eBay RuName, the short `Name-XXXX-XXXX-XXXX` id |
 | `DATA_DIR` | optional | Where photo files live. `/data` in the image (mount a volume there), `./data` by default locally |
 | `PHOTO_RETENTION_DAYS` | optional | Days to keep a removed photo's files before the hourly sweep deletes them. Default 365; invalid, zero or negative values mean 365 |
-| `OPENAI_ALLOWED_MODELS` | optional | Comma-separated model IDs the model picker offers. Default `gpt-6-astra,gpt-6-sol,gpt-6-luna`. The chosen models are saved in the database |
+| `OPENAI_ALLOWED_MODELS` | optional | Comma-separated model IDs the model picker offers. Default `gpt-6.3-astra,gpt-6-astra,gpt-6-sol,gpt-6-luna`. The chosen models are saved in the database. Listing review defaults to `gpt-6.3-astra` and can be turned off in Model Settings. |
 | `EBAY_DEFAULT_PACKAGE_WEIGHT_OZ` | optional | Default package weight in ounces, so calculated-shipping policies can publish (eBay error 25020) |
 | `EBAY_DEFAULT_PACKAGE_LENGTH_IN` / `_WIDTH_IN` / `_HEIGHT_IN` | optional | Default package dimensions in inches |
 | `EBAY_DEFAULT_FULFILLMENT_POLICY` / `_PAYMENT_POLICY` / `_RETURN_POLICY` / `EBAY_DEFAULT_LOCATION` | optional | Your usual policies and ship-from location, by their names on eBay (or eBay IDs). Unposted listings with the field empty get them selected when exactly one option matches. A default that matches nothing, or several, is logged and listed in Settings with the names to pick from. Unset means choose each time |

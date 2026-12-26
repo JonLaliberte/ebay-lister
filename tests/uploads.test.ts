@@ -15,6 +15,7 @@ import {
   completeUpload,
   createUpload,
   InvalidUploadPhotoError,
+  PhotoClaimedError,
   MAX_PHOTO_BYTES,
   PhotoTooLargeError,
   UploadClosedError,
@@ -162,7 +163,7 @@ describe.skipIf(!hasTestDb)("uploads", () => {
     await addUploadPhoto(other.id, PHOTO_B, bytes("x"), "image/jpeg");
     await expect(
       addUploadPhoto(id, PHOTO_B, bytes("x"), "image/jpeg"),
-    ).rejects.toBeInstanceOf(InvalidUploadPhotoError);
+    ).rejects.toBeInstanceOf(PhotoClaimedError);
   });
 
   it("completeUpload moves to sorting and queues one sort_upload", async () => {

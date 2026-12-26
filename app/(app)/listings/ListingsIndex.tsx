@@ -153,16 +153,13 @@ export function ListingsIndex() {
     <div className="page">
       <header className="page-head">
         <h1>Listings</h1>
-        <div className="page-actions">
-          {ebayConnected && ready.length > 0 && (
+        {ebayConnected && ready.length > 0 && (
+          <div className="page-actions">
             <button type="button" className="btn btn-ghost" onClick={() => void lister.postAll(ready.map((i) => i.id))}>
               {postAllLabel}
             </button>
-          )}
-          <Link className="btn btn-primary" href="/listings/new">
-            + New listing
-          </Link>
-        </div>
+          </div>
+        )}
       </header>
 
       {lister.optionsError && (
@@ -241,7 +238,6 @@ export function ListingsIndex() {
         <div className="empty-state">
           <h2>No listings yet</h2>
           <p>Add photos and the server sorts them into listings.</p>
-          <Link className="btn btn-primary" href="/listings/new">+ New listing</Link>
         </div>
       ) : visible.length === 0 ? (
         <div className="empty-state">

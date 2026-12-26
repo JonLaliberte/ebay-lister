@@ -13,12 +13,13 @@ interface ListingEditorProps {
   item: ItemView;
   actions: ItemActions;
   soldComps: boolean; // new sold-price checks are set up on the server
+  ebayMarketplaceId: string;
 }
 
 // The last rewrite: the text it replaced and the text it saved.
 type RewriteUndo = Pick<RewriteApplied, "before" | "after">;
 
-export function ListingEditor({ item, actions, soldComps }: ListingEditorProps) {
+export function ListingEditor({ item, actions, soldComps, ebayMarketplaceId }: ListingEditorProps) {
   const [rewriting, setRewriting] = useState(false);
   const [rewriteNote, setRewriteNote] = useState<{ ok: boolean; text: string } | null>(null);
   const [undo, setUndo] = useState<RewriteUndo | null>(null);
@@ -146,7 +147,7 @@ export function ListingEditor({ item, actions, soldComps }: ListingEditorProps) 
         )}
       </div>
     </section>
-    <PricePanel item={item} actions={actions} soldComps={soldComps} />
+    <PricePanel item={item} actions={actions} soldComps={soldComps} ebayMarketplaceId={ebayMarketplaceId} />
     <ItemDetails item={item} actions={actions} />
     </fieldset>
     {/* Outside the fieldset so Change still opens on a posted listing, to

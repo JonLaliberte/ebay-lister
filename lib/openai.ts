@@ -58,7 +58,7 @@ export function reasoningParams(
   effort: Exclude<ReasoningEffort, null>,
   visibleTokens: number,
 ) {
-  const e = effort === "none" && /^gpt-6-astra/.test(model) ? "low" : effort;
+  const e = effort === "none" && /^gpt-6(?:\.3)?-astra/.test(model) ? "low" : effort;
   return {
     reasoning: { effort: e },
     max_output_tokens: visibleTokens + (REASONING_HEADROOM[e] ?? 24_000),

@@ -1,3 +1,4 @@
+import { isAllowedModel, REVIEW_MODEL } from "@/lib/models";
 import { eq, sql } from "drizzle-orm";
 import { getDb } from "./db";
 import { fromJson, toJson } from "./json";
@@ -23,6 +24,11 @@ export async function setSetting(key: string, value: unknown): Promise<void> {
     .insert(settings)
     .values({ key, value: json, updatedAt: now })
     .onDuplicateKeyUpdate({ set: { value: json, updatedAt: now } });
+}
+
+export async function reviewModel(): Promise<string | null> {
+  const model = (await getSetting<string | null>("review_model", null)) ?? REVIEW_MODEL;
+  return model !== "off" && isAllowedModel(model) ? model : null;
 }
 
 const SKU_KEY = "next_sku_number";

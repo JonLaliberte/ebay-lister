@@ -23,7 +23,7 @@ export function getDb(): Db {
     if (old) void old.end().catch(() => {});
     const pool = mysql.createPool({
       uri: url,
-      // 11 job slots (worker CONCURRENCY summed) + HTTP requests + the
+      // 13 job slots (worker CONCURRENCY summed) + HTTP requests + the
       // second connection PauseQueueError handling takes to pause the queue.
       connectionLimit: 16,
       // Fail fast when the database is down or unreachable, so the health

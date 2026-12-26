@@ -2,6 +2,7 @@ import { and, asc, gt, inArray, isNull } from "drizzle-orm";
 import { getDb } from "@/lib/server/db";
 import { deletedItems, items, photos, uploads } from "@/lib/server/schema";
 import { fromJson } from "@/lib/server/json";
+import { reviewModel } from "@/lib/server/settings";
 import { countActiveJobs, pausedReason } from "@/lib/server/queue";
 import type { ItemRow, PhotoRow } from "@/lib/server/items";
 import type { ItemStage } from "@/lib/item-stage";
@@ -59,6 +60,7 @@ export function toItemView(row: ItemRow, photoIds: string[]): ItemView {
     ),
     preparationError: row.preparationError ?? undefined,
     usage: fromJson<AiUsage[] | undefined>(row.usage, undefined),
+    listingReview: fromJson<ItemGroup["listingReview"]>(row.listingReview, undefined),
     compsStatus:
       row.compsStatus && COMPS_STATUSES.has(row.compsStatus)
         ? (row.compsStatus as ItemGroup["compsStatus"])
@@ -173,6 +175,7 @@ export async function readState(since?: Date): Promise<ServerState> {
     removedPhotoIds: photoRows.filter((r) => r.removedAt).map((r) => r.id),
     uploads: uploadRows.map(toUploadView),
     deletedItemIds: deletedRows.map((r) => r.id),
+    reviewsEnabled: Boolean(await reviewModel()),
     pausedReason: await pausedReason(),
     activeJobs: await countActiveJobs(),
   };

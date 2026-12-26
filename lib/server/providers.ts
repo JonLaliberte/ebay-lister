@@ -8,6 +8,7 @@ import {
 } from "@/lib/ebay/publish";
 import type { WireImage } from "@/lib/images";
 import { getClient, openaiAuthError } from "@/lib/openai";
+import { reviewListing } from "@/lib/services/listing-review";
 import { analyzePhotos } from "@/lib/services/analyze";
 import { prepareListing } from "@/lib/services/prepare";
 import { researchListing } from "@/lib/services/research";
@@ -51,6 +52,7 @@ export interface PrepareFailure {
   usage: AiUsage[];
 }
 export interface Providers {
+  review: typeof reviewListing;
   sortPhotos(images: WireImage[], model?: string): Promise<SortResult>;
   analyze(
     images: WireImage[],
@@ -202,6 +204,7 @@ export function fitImageBudget(images: WireImage[]): WireImage[] {
 // ── Real providers ───────────────────────────────────────────────────────────
 
 export const realProviders: Providers = {
+  review: reviewListing,
   async sortPhotos(images, model) {
     const client = openaiClient();
     try {

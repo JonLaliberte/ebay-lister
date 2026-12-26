@@ -17,6 +17,7 @@ export interface ItemActions {
   onPost: (id: string) => void;
   onConfirm: (id: string) => void;
   onPrepare: (id: string) => Promise<void>;
+  onReview: (id: string) => Promise<void>;
   onRecheckPrices: (id: string) => Promise<void>;
   // One SoldComps search (monthly quota); a failure shows as the item's notice.
   onCheckSoldPrices: (id: string) => Promise<void>;

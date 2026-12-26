@@ -6,7 +6,8 @@ import path from "node:path";
 import { NextRequest } from "next/server";
 import { hasTestDb, resetTables, useTestDatabase } from "./helpers/db";
 import { fakeEbay, jobsFor, makeItemWithPhotos, makeReadyItem } from "./helpers/pipeline";
-import { applyStage, getItemRow } from "@/lib/server/items";
+import { applyStage, getItemRow, setItemFields } from "@/lib/server/items";
+import { setSetting } from "@/lib/server/settings";
 import { drainQueue } from "@/lib/server/worker";
 import { setProvidersForTest } from "@/lib/server/providers";
 import { registerAllHandlers } from "@/lib/server/jobs";
@@ -41,6 +42,46 @@ describe.skipIf(!hasTestDb)("post routes", () => {
   afterEach(() => {
     setProvidersForTest(null);
     vi.unstubAllEnvs();
+  });
+
+  it("skips open must-fixes only for bulk posting, even after an edit", async () => {
+    const { itemId } = await makeReadyItem();
+    const other = await makeReadyItem();
+    const review = (level: string) => JSON.stringify({
+      status: "done", stale: true,
+      problems: [{ level, field: "Title", problem: "Wrong model", fix: "Check label" }],
+    });
+    await setItemFields(itemId, { listingReview: review("must fix") });
+    await setItemFields(other.itemId, { listingReview: review("worth checking") });
+    const res = await postReadyPOST(post("/api/items/post-ready", {}));
+    expect(await res.json()).toMatchObject({
+      queued: 1, skipped: [{ id: itemId, issues: ["Must fix Title: Wrong model"] }],
+    });
+    expect(await jobsFor(itemId, "post_item")).toHaveLength(0);
+    const single = await postPOST(post(`/api/items/${itemId}/post`), params(itemId));
+    expect(single.status).toBe(200);
+  });
+
+  it.each(["waiting", "pending"])("skips %s reviews in bulk and cancels them for a single post", async (status) => {
+    const { itemId } = await makeReadyItem();
+    await setItemFields(itemId, { listingReview: JSON.stringify({ status, jobId: "unstarted" }) });
+    const bulk = await postReadyPOST(post("/api/items/post-ready", {}));
+    expect(await bulk.json()).toMatchObject({
+      queued: 0, skipped: [{ id: itemId, issues: ["Listing review is still in progress."] }],
+    });
+    const single = await postPOST(post(`/api/items/${itemId}/post`), params(itemId));
+    expect(single.status).toBe(200);
+    expect((await getItemRow(itemId))!.listingReview).toBeNull();
+  });
+
+  it("ignores old must-fixes with reviews off", async () => {
+    await setSetting("review_model", "off");
+    const { itemId } = await makeReadyItem();
+    await setItemFields(itemId, { listingReview: JSON.stringify({
+      status: "done", problems: [{ level: "must fix", field: "Size", problem: "Wrong", fix: "Check label" }],
+    }) });
+    const bulk = await postReadyPOST(post("/api/items/post-ready", {}));
+    expect(await bulk.json()).toMatchObject({ queued: 1, skipped: [] });
   });
 
   it("queues a ready item for posting", async () => {

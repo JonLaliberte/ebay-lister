@@ -18,7 +18,7 @@ import {
 import { itemPhotoIds } from "@/lib/server/item-photos";
 import { fromJson } from "@/lib/server/json";
 import { getProviders } from "@/lib/server/providers";
-import { getSetting } from "@/lib/server/settings";
+import { getSetting, reviewModel } from "@/lib/server/settings";
 import { postIssues } from "@/lib/server/post-checks";
 import { StaleJobError } from "@/lib/server/queue";
 import { items } from "@/lib/server/schema";
@@ -79,6 +79,7 @@ export async function rewriteItem(id: string): Promise<void> {
     "rewrite",
     {
       listing: null,
+      listingReview: null,
       preparation: null,
       preparationError: null,
       comps: null,
@@ -204,7 +205,7 @@ export type PostRequestResult = { ok: true } | { ok: false; issues: string[] };
 // The owner's approval (gate 2). The draft is checked here, so problems show at
 // once instead of after a queued job fails. The stored preparation may be older
 // than 23 hours; postIssues re-signs it, as the post job does.
-export async function requestPost(id: string): Promise<PostRequestResult> {
+export async function requestPost(id: string, bulk = false): Promise<PostRequestResult> {
   const row = await requireItem(id);
   if (row.stage !== "ready" && row.stage !== "post_error") {
     refuseBusy(row);
@@ -215,7 +216,19 @@ export async function requestPost(id: string): Promise<PostRequestResult> {
   // Locked, moved and enqueued in one transaction (applyStage's enqueueNext):
   // a crash between the stage move and the enqueue would otherwise leave the
   // item stuck in `posting` with no job to move it further.
-  await applyStage(id, "post", { error: null }, row.revision, { kind: "post_item" });
+  // Reviews don't bump revision. Check again under the posting lock so a
+  // must-fix arriving between validation and enqueue can't slip through.
+  const checkReviews = bulk && Boolean(await reviewModel());
+  await applyStage(id, "post", { error: null }, row.revision, { kind: "post_item" }, (current) => {
+    if (!checkReviews) return;
+    const review = toItemView(current, []).listingReview;
+    if (review?.status === "waiting" || review?.status === "pending")
+      throw new StageError("Listing review is still in progress.");
+    const problems = review?.problems ?? [];
+    const blockers = problems.filter((p) => p.level === "must fix");
+    if (blockers.length)
+      throw new StageError(blockers.map((p) => `Must fix ${p.field}: ${p.problem}`).join(" "));
+  });
   return { ok: true };
 }
 
@@ -237,7 +250,7 @@ export async function postReadyItems(
   const skipped: { id: string; issues: string[] }[] = [];
   for (const id of targets) {
     try {
-      const result = await requestPost(id);
+      const result = await requestPost(id, true);
       if (result.ok) queued++;
       else skipped.push({ id, issues: result.issues });
     } catch (e) {

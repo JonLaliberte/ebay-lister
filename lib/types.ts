@@ -160,6 +160,21 @@ export interface SoldCompsUsage {
   resetAt?: string;
 }
 
+export interface ReviewProblem {
+  field: string;
+  problem: string;
+  fix: string;
+  level: "must fix" | "worth checking";
+}
+
+export interface ListingReview {
+  status: "waiting" | "pending" | "done" | "failed" | "timeout";
+  stale?: boolean;
+  problems?: ReviewProblem[];
+  jobId?: string;
+  started?: boolean;
+}
+
 export interface ItemGroup {
   id: string;
   sku: string; // automatic, e.g. "Personal-0001"
@@ -171,6 +186,7 @@ export interface ItemGroup {
   preparation?: PreparedCategory;
   preparationError?: string;
   usage?: AiUsage[];
+  listingReview?: ListingReview;
   compsStatus?: "loading" | "unavailable" | "ready" | "stale";
   shipping?: Partial<ShippingSelection>;
   imageUrls?: string[];
@@ -243,6 +259,7 @@ export interface ServerState {
   uploads: UploadView[];
   deletedItemIds: string[];  // deleted since `since`
   removedPhotoIds: string[]; // photos removed since `since` (clients drop them)
+  reviewsEnabled: boolean;
   pausedReason: string | null;
   activeJobs: number;        // queued + running
 }

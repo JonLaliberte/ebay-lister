@@ -47,6 +47,7 @@ const reply = (over: Partial<ServerState> = {}): ServerState => ({
   uploads: [],
   deletedItemIds: [],
   removedPhotoIds: [],
+  reviewsEnabled: true,
   pausedReason: null,
   activeJobs: 0,
   ...over,

@@ -1,6 +1,7 @@
 // Exact model IDs prevent browser requests from selecting arbitrary billed models.
 // Deployment owners can override this list with OPENAI_ALLOWED_MODELS.
-const DEFAULT_MODELS = ["gpt-6-astra", "gpt-6-sol", "gpt-6-luna"];
+export const REVIEW_MODEL = "gpt-6.3-astra";
+const DEFAULT_MODELS = [REVIEW_MODEL, "gpt-6-astra", "gpt-6-sol", "gpt-6-luna"];
 const allowedModels = () =>
   new Set(
     (process.env.OPENAI_ALLOWED_MODELS || DEFAULT_MODELS.join(","))

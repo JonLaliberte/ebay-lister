@@ -13,6 +13,7 @@ export type JobKind =
   | "sort_upload"
   | "write_item"
   | "prepare_item"
+  | "review_item"
   | "comps_item"
   | "post_item";
 export type Job = typeof jobs.$inferSelect;
@@ -25,6 +26,7 @@ export const JOB_KINDS: readonly JobKind[] = [
   "write_item",
   "prepare_item",
   "comps_item",
+  "review_item",
   "post_item",
 ];
 export const CONCURRENCY: Record<JobKind, number> = {
@@ -32,6 +34,7 @@ export const CONCURRENCY: Record<JobKind, number> = {
   write_item: 3,
   prepare_item: 3,
   comps_item: 2,
+  review_item: 2,
   post_item: 2,
 };
 // Waits after a rate limit / transient failure (then stays at the last one),
@@ -102,6 +105,8 @@ async function enqueueTx(
         eq(jobs.subjectId, subjectId),
         eq(jobs.kind, kind),
         eq(jobs.state, "queued"),
+        // A review retry may already own a paid response awaiting storage.
+        kind === "review_item" ? eq(jobs.attempts, 0) : undefined,
       ),
     )
     .limit(1)
@@ -112,7 +117,7 @@ async function enqueueTx(
       .update(jobs)
       .set({
         subjectRevision: Math.max(subjectRevision, queued.subjectRevision),
-        runAfter: queued.runAfter < runAfter ? queued.runAfter : runAfter,
+        runAfter: kind !== "review_item" && queued.runAfter < runAfter ? queued.runAfter : runAfter,
         attempts: 0,
         transientRetries: 0,
         lastError: null,

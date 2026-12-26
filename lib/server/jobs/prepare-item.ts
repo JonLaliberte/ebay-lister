@@ -1,4 +1,4 @@
-import type { AiUsage } from "@/lib/ai-usage";
+import { reviewModel } from "@/lib/server/settings";
 import type { ItemStage } from "@/lib/item-stage";
 import type { ListingResult } from "@/lib/types";
 import { fromJson, toJson } from "@/lib/server/json";
@@ -21,7 +21,7 @@ export async function handle(job: Job): Promise<void> {
     if (!listing) throw new StaleJobError(`Item ${item.sku} has no listing to prepare.`);
     const images = await analysisImages(item.id);
     const result = await getProviders().prepare(listing, images);
-    const usage = toJson([...fromJson<AiUsage[]>(item.usage, []), ...result.usage]);
+    const usage = toJson(result.usage);
     const fields: Partial<ItemRow> = result.ok
       ? {
           listing: toJson(result.listing),
@@ -58,6 +58,7 @@ async function save(
 ): Promise<void> {
   if (expectedStage === "writing") {
     try {
+      fields.listingReview = (await reviewModel()) ? toJson({ status: "waiting" }) : null;
       await applyStage(id, "written_ready", fields, expectedRevision, { kind: "comps_item" });
     } catch (e) {
       // nextStage refuses "written_ready" from anything but writing — that's

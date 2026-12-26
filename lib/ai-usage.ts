@@ -5,6 +5,7 @@ import type {
   ResponseCreateParamsNonStreaming,
 } from "openai/resources/responses/responses";
 export interface AiUsage {
+  reviewJobId?: string;
   stage: string;
   model: string;
   input: number;
@@ -89,6 +90,7 @@ export async function measuredMessage(
     };
     // Estimates use standard list rates; raw counts are authoritative.
     const rates: Record<string, [number, number]> = {
+      "gpt-6.3-astra": [8, 40],
       "gpt-6-astra": [10, 50],
       "gpt-6-sol": [2, 10],
       "gpt-6-luna": [0.1, 0.5],

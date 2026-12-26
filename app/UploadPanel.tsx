@@ -7,6 +7,7 @@ import {
   type UploadRunnerState,
 } from "@/lib/upload-runner";
 import type { UploadView } from "@/lib/types";
+import { CapturePanel } from "@/app/CapturePanel";
 
 // The view of this tab's upload. The upload itself runs in lib/upload-runner,
 // so it carries on (and its tab-close guard stays) while the owner is on
@@ -34,10 +35,12 @@ export function UploadPanel() {
         Add photos
       </h2>
       <p className="field-hint">
-        Add every photo for the batch at once. The server sorts them into items
+        Add every photo for the batch at once, or take them one at a time on your
+        phone and tap Done after the last one. The server sorts them into items
         and gives each item its own SKU (Personal-0001, Personal-0002, …). You
         can note where each item is stored when you review the groupings.
       </p>
+      <CapturePanel />
       <div
         className={`dropzone${dragging ? " dragging" : ""}`}
         role="button"
@@ -193,7 +196,8 @@ export function UploadProgress({
 
 interface UploadStatusListProps {
   uploads: UploadView[];
-  activeUploadId: string | null;
+  // Uploads this page is still sending, shown in their own panels.
+  activeUploadIds: (string | null)[];
   onFinish: (uploadId: string) => void;
 }
 
@@ -201,11 +205,11 @@ interface UploadStatusListProps {
 // (a closed tab or another device). Sorted uploads show up as items instead.
 export function UploadStatusList({
   uploads,
-  activeUploadId,
+  activeUploadIds,
   onFinish,
 }: UploadStatusListProps) {
   const shown = uploads.filter(
-    (u) => u.id !== activeUploadId && u.state !== "sorted",
+    (u) => !activeUploadIds.includes(u.id) && u.state !== "sorted",
   );
   if (!shown.length) return null;
   return (

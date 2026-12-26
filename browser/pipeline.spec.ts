@@ -67,7 +67,7 @@ async function fakeEbayInBrowser(page: Page) {
 // Chooses photos on the page and waits until the server has sorted that upload.
 async function uploadThroughPage(page: Page, count: number): Promise<string> {
   const before = new Set((await serverState(page.request)).uploads.map((u) => u.id));
-  await page.locator("input[type=file]").setInputFiles(await photoFiles(count));
+  await page.locator("input[type=file]:not([capture])").setInputFiles(await photoFiles(count));
   let uploadId = "";
   await expect
     .poll(
@@ -131,7 +131,7 @@ async function tabCloseGuarded(page: Page): Promise<boolean> {
 // Chooses photos on New listing and returns the new upload's id once the server has it.
 async function chooseFiles(page: Page, count: number): Promise<string> {
   const before = new Set((await serverState(page.request)).uploads.map((u) => u.id));
-  await page.locator("input[type=file]").setInputFiles(await photoFiles(count));
+  await page.locator("input[type=file]:not([capture])").setInputFiles(await photoFiles(count));
   let uploadId = "";
   await expect
     .poll(async () => {
@@ -188,6 +188,8 @@ test("upload, confirm, edit, post, and see it all after reload and on another de
   // Detail: edit the title; it saves to the server.
   await itemBox(page, items[0].sku).getByRole("link", { name: `Edit ${items[0].sku}` }).click();
   await expect(page).toHaveURL(new RegExp(`/listings/${items[0].id}$`));
+  const checklist = page.getByRole("region", { name: "Ready to post?" });
+  await expect(checklist.getByText("Approved")).toBeVisible();
   const title = page.getByLabel("Title", { exact: true });
   await title.fill(NEW_TITLE);
   await title.press("Tab");
@@ -195,6 +197,10 @@ test("upload, confirm, edit, post, and see it all after reload and on another de
   await expect
     .poll(async () => (await itemsOf(page.request, uploadId))[0].listing?.title, { timeout: 15_000 })
     .toBe(NEW_TITLE);
+
+  await expect(checklist.getByText("Reviewed before your last edit")).toBeVisible();
+  await checklist.getByRole("button", { name: "Review again" }).click();
+  await expect(checklist.getByText("Approved")).toBeVisible();
 
   // Rewrite with comps applies as an edit, and Undo puts the owner's text back.
   // A price changed while the rewrite is pending must survive it.
@@ -380,6 +386,13 @@ test("check sold prices and use their median", async ({ page }) => {
   expect((await page.request.post(`/api/items/${item.id}/confirm`)).ok()).toBe(true);
   await page.goto(`/listings/${item.id}`);
   await expectStage(page, [item], "ready");
+
+  const activeLink = page.getByRole("link", { name: "See active on eBay" });
+  const soldLink = page.getByRole("link", { name: "See sold on eBay" });
+  await expect(activeLink).toBeVisible();
+  await expect(soldLink).toBeVisible();
+  await expect(activeLink).toHaveAttribute("target", "_blank");
+  await expect(soldLink).toHaveAttribute("target", "_blank");
 
   // The fake: two sales priced $35 and $40 with shipping, plus a best offer left out.
   await page.getByRole("button", { name: /^Check sold prices \(uses 1 of your monthly searches\)/ }).click();
@@ -590,4 +603,76 @@ test("photos that fail while you are elsewhere wait for your decision on New lis
   expect(items[0].photoIds).toHaveLength(2);
   await expectStage(page, items, "grouped");
   expect(await tabCloseGuarded(page)).toBe(false);
+});
+
+test.describe("taking photos on a phone", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test("shots taken one at a time stay in one batch, through a lost connection and a reload", async ({ page }) => {
+    await fakeEbayInBrowser(page);
+    const before = new Set((await serverState(page.request)).uploads.map((u) => u.id));
+    const newUploads = async () => (await serverState(page.request)).uploads.filter((u) => !before.has(u.id));
+    const shots = await photoFiles(4);
+    const take = async (button: string, n: number) => {
+      const chooser = page.waitForEvent("filechooser");
+      await page.getByRole("button", { name: button }).click();
+      await (await chooser).setFiles(shots[n]);
+    };
+    await page.goto("/listings/new");
+    await take("Take photo", 0);
+    await expect(page.getByText("1 photo in this batch · all sent")).toBeVisible();
+
+    // The connection drops: the shots wait on the phone, also over a reload.
+    await page.route("**/api/uploads/*/photos/*", (r) => r.abort());
+    await take("Take photo", 1);
+    await take("Take photo", 2);
+    await expect(page.getByText("3 photos in this batch · 2 still to send")).toBeVisible();
+    await expect(page.getByText(/saved on this phone/)).toBeVisible();
+    await page.reload();
+    await expect(page.getByRole("button", { name: "Continue taking photos" })).toBeVisible();
+    await expect(page.getByText("3 photos in this batch · 2 still to send")).toBeVisible();
+    expect(await newUploads()).toMatchObject([{ state: "uploading", photoCount: 1 }]);
+
+    // It returns: everything is sent, one more is taken, and Done sorts once.
+    await page.unroute("**/api/uploads/*/photos/*");
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    await expect(page.getByText("3 photos in this batch · all sent")).toBeVisible();
+    await take("Continue taking photos", 3);
+    await expect(page.getByText("4 photos in this batch · all sent")).toBeVisible();
+    await page.getByRole("button", { name: "Done", exact: true }).click();
+    await expect(page.getByText(/sorting them into items/)).toBeVisible();
+    await expect.poll(async () => (await newUploads()).map((u) => [u.state, u.photoCount])).toEqual([["sorted", 4]]);
+    const [upload] = await newUploads();
+    const items = await itemsOf(page.request, upload.id);
+    expect(items.map((i) => i.photoIds.length)).toEqual([2, 2]);
+
+    // On a listing: two shots, added to it together after Done.
+    await page.goto(`/listings/${items[0].id}`);
+    await take("Take photo", 0);
+    await take("Take photo", 1);
+    await expect(page.getByText("2 photos in this session · all sent")).toBeVisible();
+    expect((await itemsOf(page.request, upload.id))[0].photoIds).toHaveLength(2);
+    await page.getByRole("button", { name: "Done", exact: true }).click();
+    await expect(page.getByRole("img", { name: "Photo 4" })).toBeVisible();
+
+    // A shot is refused, then the listing is deleted on another device: the
+    // controls to get out of the session stay reachable.
+    await page.route("**/api/uploads/*/photos/*", (r) =>
+      r.fulfill({ status: 413, json: { ok: false, code: "TOO_LARGE", error: "Too large for the test." } }),
+    );
+    await take("Take photo", 2);
+    await expect(page.getByText(/could not be sent: Too large/)).toBeVisible();
+    expect((await page.request.delete(`/api/items/${items[0].id}`)).ok()).toBe(true);
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    const banner = page.getByRole("status", { name: "Taking photos" });
+    await expect(banner).toContainText("That listing was deleted");
+    await page.goto("/listings/new");
+    await banner.getByRole("button", { name: "Leave out" }).click();
+    await banner.getByRole("button", { name: "Done", exact: true }).click();
+    await expect(banner).toHaveCount(0);
+    await page.unroute("**/api/uploads/*/photos/*");
+
+    // Out of review for the other tests.
+    for (const item of items.slice(1)) expect((await page.request.delete(`/api/items/${item.id}`)).ok()).toBe(true);
+  });
 });

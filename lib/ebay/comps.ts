@@ -1,4 +1,5 @@
 import { isApparel, apparelQuery, apparelMatchScore } from "./apparel-comps";
+import { buildCompQuery, comparisonTerms, compIdentifiers, isNewGrade, modelNumbers } from "./comp-query";
 import { boundedFetch } from "@/lib/network";
 // Comparable-listing price research via eBay's Browse API.
 //
@@ -17,6 +18,7 @@ const EBAY_BROWSE_SEARCH =
   "https://api.ebay.com/buy/browse/v1/item_summary/search";
 
 export type { CompsSummary };
+export { buildCompQuery, comparisonTerms, compIdentifiers, isNewGrade, modelNumbers } from "./comp-query";
 
 // Comps that poison the statistics: multi-item lots when ours is one item,
 // parts/repair listings, reproductions, and empty-box scams. (No "x 12"-style
@@ -25,52 +27,6 @@ const BAD_COMP_TITLE_RE =
   /\b(lot(?:\sof)?|bundle|wholesale|reseller|bulk|for\sparts|parts\sonly|repair|broken|damaged|repro(?:duction)?|replica|fake|style\sof|box\sonly|case\sonly|manual\sonly)\b/i;
 
 const NEW_CONDITION_IDS = new Set([1000, 1500, 1750]);
-
-export function isNewGrade(condition: string | undefined): boolean {
-  return /^NEW/i.test(String(condition || ""));
-}
-
-export function comparisonTerms(listing: ListingResult): string[] {
-  const specifics = listing.item_specifics ?? {};
-  const critical = [
-    specifics.Collaboration,
-    listing.material || specifics.Material,
-    specifics.Style,
-  ].filter((v): v is string => Boolean(v?.trim()));
-  const normalize = (v: string) =>
-    v
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, " ")
-      .trim();
-  const brand = normalize(listing.brand || "");
-  const copyright = normalize(specifics.Copyright || "");
-  const other = (listing.search_terms ?? [])
-    .map((t) => {
-      const n = normalize(t);
-      return brand && n.startsWith(brand + " ")
-        ? n
-            .slice(brand.length)
-            .trim()
-            .replace(/^(for|x) /, "")
-        : t;
-    })
-    .filter((t) => {
-      const n = normalize(t);
-      return (
-        n &&
-        n !== brand &&
-        n !== brand + " brand" &&
-        n !== "brand" &&
-        !/^made in /i.test(t) &&
-        (!copyright || n !== copyright) &&
-        !compIdentifiers(listing).some((id) => normalize(id) === n) &&
-        !critical.some((c) => normalize(c) === n)
-      );
-    });
-  // Preserve all supplied identifying phrases: matching only a collaboration
-  // or fiber can still admit a different garment style. Sparse results are honest.
-  return [...new Set([...critical, ...other])].slice(0, 6);
-}
 
 // Search may relax size terms. Require a matching tagged apparel size in
 // candidate titles; a men's possessive must not accidentally match size S.
@@ -115,24 +71,6 @@ export function matchesApparelSize(
   return matches.has(wanted) && matches.size === 1;
 }
 
-// Model or part numbers (MPN/Model with a digit) of a non-apparel item. They
-// name the exact product, so they lead the search and the title check;
-// descriptive phrases such as "Plastic" or "DisplayHDR 400" would exclude
-// most real comps. Garments keep their own style-based matching. Model comes
-// first, since sellers put it in titles; the MPN is the fallback.
-export function modelNumbers(listing: ListingResult): string[] {
-  if (isApparel(listing)) return [];
-  const ids = ["Model", "MPN"]
-    .map((k) => String(listing.item_specifics?.[k] || "").trim())
-    .filter(
-      (id) =>
-        !/^(unknown|n\/?a|does not apply)$/i.test(id) &&
-        /\d/.test(id) &&
-        id.replace(/[^a-z0-9]/gi, "").length >= 3,
-    );
-  return [...new Set(ids)];
-}
-
 // Index of the title word where model number `id` starts, however it is
 // punctuated: "DXR-8", "DXR8" and "DXR 8" all match, but "DXR-80" and
 // "U2723QEX" do not. -1 when the title does not carry it.
@@ -169,45 +107,6 @@ function isAccessoryTitle(listing: ListingResult, title: string, id: string): bo
   return words
     .slice(0, modelIndex(title, id))
     .some((w) => ACCESSORY_WORDS.has(w) && !own.has(w));
-}
-
-export function buildCompQuery(listing: ListingResult): string {
-  if (isApparel(listing)) return apparelQuery(listing);
-  const brand = String(listing.brand || "").trim();
-  const usableBrand =
-    brand && !/^(no\s?brand|unbranded|unknown)$/i.test(brand) ? brand : "";
-  const models = modelNumbers(listing);
-  if (models.length)
-    return [usableBrand, models[0]].filter(Boolean).join(" ").slice(0, 100);
-  const itemType = String(listing.item_type || "").trim();
-  const ids = compIdentifiers(listing).filter((id) => !/^\d{8,14}$/.test(id));
-  const terms = comparisonTerms(listing);
-  const parts = [
-    usableBrand,
-    ...(terms.length ? terms : ids),
-    ...(!terms.length && listing.material ? [String(listing.material)] : []),
-    itemType,
-    String(listing.size || ""),
-    String(listing.item_specifics?.Edition || ""),
-  ].filter(Boolean);
-  if (parts.length) return [...new Set(parts)].join(" ").slice(0, 100);
-  // No brand/type — fall back to the first few title words.
-  return String(listing.title || "")
-    .split(/\s+/)
-    .slice(0, 6)
-    .join(" ")
-    .slice(0, 100);
-}
-
-export function compIdentifiers(listing: ListingResult): string[] {
-  const fields = ["UPC", "ISBN", "EAN", "MPN", "Model"];
-  return [
-    ...new Set(
-      fields
-        .map((k) => String(listing.item_specifics?.[k] || "").trim())
-        .filter((v) => v && !/^(unknown|n\/?a|does not apply)$/i.test(v)),
-    ),
-  ];
 }
 
 interface BrowseItem {

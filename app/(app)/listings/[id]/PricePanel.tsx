@@ -3,6 +3,7 @@
 import { useState } from "react";
 import type { ItemActions } from "@/app/item-actions";
 import { LockToggle } from "@/app/LockToggle";
+import { buildEbaySearchLinks } from "@/lib/ebay/search-links";
 import { describePriceBasis, marketPriceSuggestion } from "@/lib/pricing";
 import type { ItemView, ListingResult } from "@/lib/types";
 
@@ -27,7 +28,7 @@ const shipping = (s?: number) => (s === undefined ? "unknown shipping" : `${mone
 // The price, the market suggestion, and the sold and active comparables that
 // back it, each with its own re-check and sources.
 // soldComps: whether sold-price checks are set up on the server.
-export function PricePanel({ item, actions, soldComps }: { item: ItemView; actions: ItemActions; soldComps: boolean }) {
+export function PricePanel({ item, actions, soldComps, ebayMarketplaceId }: { item: ItemView; actions: ItemActions; soldComps: boolean; ebayMarketplaceId: string }) {
   // A second click would use another monthly search.
   const [checkingSold, setCheckingSold] = useState(false);
   const [recheckingActive, setRecheckingActive] = useState(false);
@@ -35,6 +36,7 @@ export function PricePanel({ item, actions, soldComps }: { item: ItemView; actio
   const listing = item.listing;
   if (!listing) return null;
   const { onEdit } = actions;
+  const ebaySearchLinks = buildEbaySearchLinks(listing, ebayMarketplaceId);
   const priceNum =
     typeof listing.suggested_price === "string" ? parseFloat(listing.suggested_price) : listing.suggested_price;
   // Publishing refuses a missing/zero price, so flag it.
@@ -115,6 +117,12 @@ export function PricePanel({ item, actions, soldComps }: { item: ItemView; actio
       </div>
       {priceMissing && (
         <p className="size-warning" role="alert">⚠️ No price yet. Set a price before posting.</p>
+      )}
+      {ebaySearchLinks && (
+        <div className="price-search-links">
+          <a href={ebaySearchLinks.active} target="_blank" rel="noreferrer">See active on eBay</a>
+          <a href={ebaySearchLinks.sold} target="_blank" rel="noreferrer">See sold on eBay</a>
+        </div>
       )}
 
       <div className="comps">
