@@ -32,6 +32,17 @@ describe.skipIf(!hasTestDb)("state views", () => {
   useTestDatabase();
   beforeEach(resetTables);
 
+  it("versions live content independently of notes and cross-list progress", async () => {
+    const id = await createItem({ uploadId: null, name: "live", photoIds: [] });
+    const row = (await getItemRow(id))!;
+    const posted = { ...row, stage: "posted", listing: '{"title":"Original"}' };
+    const version = toItemView(posted, []).liveVersion;
+    expect(version).toBeTruthy();
+    expect(toItemView({ ...posted, revision: 2, locationNote: "Shelf B", crossList: "{}" }, []).liveVersion).toBe(version);
+    expect(toItemView({ ...posted, listing: '{"title":"New"}' }, []).liveVersion).not.toBe(version);
+    expect(toItemView({ ...posted, shipping: "{}" }, []).liveVersion).not.toBe(version);
+  });
+
   it("readState returns only rows changed since the given time", async () => {
     const oldId = await createItem({
       uploadId: null,

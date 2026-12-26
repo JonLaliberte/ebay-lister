@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { and, asc, gt, inArray, isNull } from "drizzle-orm";
 import { getDb } from "@/lib/server/db";
 import { deletedItems, items, photos, uploads } from "@/lib/server/schema";
@@ -42,6 +43,12 @@ function postStatus(stage: ItemStage): PostStatus {
   if (stage === "post_error") return "error";
   if (stage === "posted") return "posted";
   return "idle";
+}
+
+export function liveVersion(row: ItemRow): string {
+  return createHash("sha256")
+    .update(JSON.stringify([row.stage, row.sku, row.ebayListingId, row.ebayOfferId, row.listing, row.shipping]))
+    .digest("hex");
 }
 
 export function toItemView(row: ItemRow, photoIds: string[]): ItemView {
@@ -90,6 +97,7 @@ export function toItemView(row: ItemRow, photoIds: string[]): ItemView {
     uploadId: row.uploadId,
     locationNote: row.locationNote,
     revision: row.revision,
+    liveVersion: stage === "posted" ? liveVersion(row) : undefined,
     updatedAt: row.updatedAt.toISOString(),
   };
 }

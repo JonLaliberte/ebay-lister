@@ -856,6 +856,28 @@ export function applyShippingPackageFallback(
   }
 }
 
+export class LiveListingError extends Error {}
+
+export async function liveRecord(
+  token: string, kind: "inventory_item" | "offer", id: string, body?: Record<string, unknown>,
+): Promise<unknown> {
+  const response = await ebayRequest(
+    token, body ? "PUT" : "GET", EBAY_INV_BASE + "/" + kind + "/" + encodeURIComponent(id),
+    { body, extraHeaders: CL },
+  );
+  if (!response.ok) {
+    const record = kind === "offer" ? "offer" : "inventory item";
+    const { errorId, message } = primaryEbayError(response);
+    const reason = response.status === 401 ? "Reconnect eBay in Settings."
+      : response.status === 404 ? "Check that the listing is still live."
+      : isTransientEbayError(response) ? "Check the listing on eBay and retry in a minute."
+      : (response.json && message) || "Check the listing on eBay.";
+    const code = errorId ? " (eBay error " + errorId + ")" : "";
+    throw new LiveListingError(`Could not ${body ? "update" : "read"} the ${record}${code}. ${reason}`);
+  }
+  return response.json;
+}
+
 function updateOfferBody(
   offer: Record<string, unknown>,
 ): Record<string, unknown> {

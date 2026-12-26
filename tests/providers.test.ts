@@ -5,7 +5,7 @@ vi.mock("@/lib/services/analyze", () => ({ analyzePhotos: vi.fn() }));
 vi.mock("@/lib/services/prepare", () => ({ prepareListing: vi.fn() }));
 vi.mock("@/lib/services/research", () => ({ researchListing: vi.fn() }));
 vi.mock("@/lib/ebay/session", () => ({ getAccessToken: vi.fn() }));
-vi.mock("@/lib/ebay/publish", () => ({ uploadPhotos: vi.fn(), publishListing: vi.fn() }));
+vi.mock("@/lib/ebay/publish", () => ({ uploadPhotos: vi.fn(), publishListing: vi.fn(), liveRecord: vi.fn() }));
 vi.mock("@/lib/openai", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/openai")>()),
   getClient: vi.fn(() => ({})),

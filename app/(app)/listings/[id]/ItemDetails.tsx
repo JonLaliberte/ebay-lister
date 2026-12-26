@@ -30,6 +30,7 @@ export function ItemDetails({ item, actions }: { item: ItemView; actions: ItemAc
   const l = item.listing;
   if (!l) return null;
   const { onEdit, onGroupEdit, onBlurSave } = actions;
+  const posted = item.stage === "posted";
   const prep = item.preparation;
   const specifics = l.item_specifics ?? {};
   const lock = (field: string) => <LockToggle group={item} field={field} onGroupEdit={onGroupEdit} />;
@@ -83,9 +84,11 @@ export function ItemDetails({ item, actions }: { item: ItemView; actions: ItemAc
 
   // eBay's size standardization blocks apparel/footwear listings that are
   // missing a Size, so flag those for the seller before they post.
-  const sizeRequired = SIZE_REQUIRED_CATEGORIES.has(l.category ?? "");
+  const sizeRequired = !posted && SIZE_REQUIRED_CATEGORIES.has(l.category ?? "");
   const sizeMissing = sizeRequired && !(l.size ?? "").trim();
-  const showSize = sizeRequired || Boolean(l.size);
+  // On live listings edit size only in the specifics grid, by its exact
+  // category name (e.g. US Shoe Size), never via the writer's generic size.
+  const showSize = !posted && (sizeRequired || Boolean(l.size));
   // Men/Women only means something for clothing, shoes and accessories.
   const apparel =
     l.item_profile === "clothing" || /^(womens|mens)_/.test(l.category ?? "") || Boolean(specifics.Department);
@@ -141,7 +144,7 @@ export function ItemDetails({ item, actions }: { item: ItemView; actions: ItemAc
                 ))}
               </select>
             )}
-            {grade && (
+            {!posted && grade && (
               <label
                 className="grade-field"
                 title="eBay has one used condition here; the grade tells the AI and the price check how worn it is."
@@ -233,7 +236,7 @@ export function ItemDetails({ item, actions }: { item: ItemView; actions: ItemAc
         />
       </div>
 
-      {apparel && (
+      {!posted && apparel && (
         <label className="field">
           <span className="k">Clothing department</span>
           <select
@@ -261,7 +264,7 @@ export function ItemDetails({ item, actions }: { item: ItemView; actions: ItemAc
           Category: <b>{prep?.categoryName ?? "not prepared yet"}</b>
           {l.category_id ? <span className="muted"> ({l.category_id})</span> : null}
         </span>
-        <span className="inline-actions">
+        {!posted && <span className="inline-actions">
           {!categoryOpen && (
             <button type="button" className="link-button" onClick={() => setChangingCategory(true)}>
               Change
@@ -270,9 +273,9 @@ export function ItemDetails({ item, actions }: { item: ItemView; actions: ItemAc
           <button type="button" className="link-button" disabled={busy} onClick={() => void run(actions.onPrepare)}>
             {busy ? "Working…" : "Prepare category and specifics again"}
           </button>
-        </span>
+        </span>}
       </div>
-      {categoryOpen && (
+      {!posted && categoryOpen && (
         <div className="category-edit">
           {!!prep?.suggestions?.length && (
             <label className="field">

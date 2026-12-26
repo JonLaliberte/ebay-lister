@@ -13,6 +13,7 @@ export function LockToggle({
   field: string;
   onGroupEdit: (id: string, changes: ItemChanges) => void;
 }) {
+  if ("stage" in group && group.stage === "posted") return null;
   const locked = group.lockedFields ?? [];
   const on = locked.includes(field);
   const label = lockLabel(field);

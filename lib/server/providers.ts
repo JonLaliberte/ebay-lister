@@ -2,6 +2,7 @@ import type { AiUsage } from "@/lib/ai-usage";
 import { getAccessToken } from "@/lib/ebay/session";
 import {
   publishListing,
+  liveRecord,
   uploadPhotos,
   type PublishInput,
   type PublishResult,
@@ -52,6 +53,7 @@ export interface PrepareFailure {
   usage: AiUsage[];
 }
 export interface Providers {
+  liveRecord: typeof liveRecord;
   review: typeof reviewListing;
   sortPhotos(images: WireImage[], model?: string): Promise<SortResult>;
   analyze(
@@ -298,6 +300,7 @@ export const realProviders: Providers = {
     }
   },
 
+  liveRecord,
   async publish(token, input) {
     try {
       return await publishListing(token, input);

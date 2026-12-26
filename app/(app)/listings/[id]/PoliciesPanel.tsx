@@ -48,6 +48,7 @@ export function PoliciesPanel({
       const loaded = await loadAccountOptions(refresh);
       setOptions(loaded);
       const current = latest.current;
+      if (current.stage === "posted") return;
       const shipping = applyShippingDefaults(current.shipping ?? {}, loaded);
       if (JSON.stringify(shipping) !== JSON.stringify(current.shipping ?? {}))
         onGroupEdit(current.id, { shipping }, { auto: true });

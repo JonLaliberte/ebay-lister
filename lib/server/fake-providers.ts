@@ -1,3 +1,5 @@
+import { EBAY_CURRENCY, EBAY_MARKETPLACE_ID } from "@/lib/ebay/config";
+import { descriptionToHtml } from "@/lib/description";
 import { reportUsage, type AiUsage } from "@/lib/ai-usage";
 import type { PublishInput, PublishResult } from "@/lib/ebay/publish";
 import type { WireImage } from "@/lib/images";
@@ -29,9 +31,12 @@ export const fakePublishCalls: FakePublishCall[] = [];
 // SKUs "live on eBay", for the already-listed check on a repeat publish.
 const published = new Map<string, { listingId: string; offerId: string }>();
 
+export const fakeRecords = new Map<string, Record<string, unknown>>();
+
 export function resetFakeProviders(): void {
   fakePublishCalls.length = 0;
   published.clear();
+  fakeRecords.clear();
 }
 
 function usage(stage: string, model: string | undefined): AiUsage[] {
@@ -164,6 +169,17 @@ export const fakeProviders: Providers = {
     return images.map((_, i) => `https://i.ebayimg.com/fake/${sku}-${offset + i + 1}.jpg`);
   },
 
+  async liveRecord(_token, kind, id, body) {
+    const key = kind + "/" + id;
+    const record = fakeRecords.get(key);
+    if (!record) throw new Error("Unknown fake listing");
+    if (!body) return structuredClone(record);
+    const metadata = kind === "offer"
+      ? ["sku", "marketplaceId", "format", "listing", "offerId", "status"]
+      : ["sku", "locale"];
+    fakeRecords.set(key, { ...Object.fromEntries(metadata.map(k => [k, record[k]])), ...structuredClone(body) });
+  },
+
   // Same answer shapes as lib/ebay/publish.ts: success with ids, or
   // alreadyListed (with the live ids) when the SKU was published before.
   async publish(token: string, input: PublishInput): Promise<PublishResult> {
@@ -181,6 +197,19 @@ export const fakeProviders: Providers = {
       const n = skuNumber(input.sku);
       const ids = { listingId: String(110_000_000_000 + n), offerId: String(990_000_000 + n) };
       published.set(input.sku, ids);
+      const { listing, sku } = input;
+      fakeRecords.set("inventory_item/" + sku, {
+        sku, locale: "en_US", condition: listing.ebay_condition, conditionDescription: listing.condition_notes,
+        product: { title: listing.title, description: listing.description, imageUrls: input.imageUrls,
+          aspects: Object.fromEntries(Object.entries(listing.item_specifics ?? {}).map(([k, v]) => [k, v.split(" | ")])) },
+      });
+      fakeRecords.set("offer/" + ids.offerId, {
+        sku, offerId: ids.offerId, marketplaceId: EBAY_MARKETPLACE_ID, format: "FIXED_PRICE",
+        status: "PUBLISHED", listing: { listingId: ids.listingId, listingStatus: "ACTIVE" },
+        listingDescription: descriptionToHtml(listing.description),
+        pricingSummary: { price: { currency: EBAY_CURRENCY, value: Number(listing.suggested_price).toFixed(2) } },
+        listingPolicies: { paymentPolicyId: input.shipping?.paymentPolicyId },
+      });
       result = { success: true, sku: input.sku, ...ids, warnings: [] };
     }
     fakePublishCalls.push({ token, input, result });

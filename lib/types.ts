@@ -237,6 +237,7 @@ export interface PhotoView {
   error?: string;
 }
 export interface ItemView extends ItemGroup {
+  liveVersion?: string; // Posted content and eBay identity, independent of local notes and cross-listing.
   stage: ItemStage;
   uploadId: string | null;
   locationNote: string;

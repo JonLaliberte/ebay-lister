@@ -332,6 +332,22 @@ test("upload, confirm, edit, post, and see it all after reload and on another de
   await expect(otherPage).toHaveURL(/\/listings$/);
   await expectStage(otherPage, items, "posted");
   await other.close();
+
+  await page.goto(`/listings/${items[0].id}`);
+  await expect(checklist).toHaveCount(0);
+  await page.getByLabel("Price", { exact: true }).fill("42.25");
+  await page.getByRole("button", { name: "Update on eBay" }).click();
+  await expect(page.getByRole("region", { name: "Live listing changes" })).toContainText("→ 42.25");
+  expect((await itemsOf(page.request, uploadId))[0].listing?.suggested_price).toBe(posted[0].listing?.suggested_price);
+  await page.getByLabel("Location note").fill("Shelf B");
+  await page.getByLabel("Location note").press("Tab");
+  await expect.poll(async () => (await itemsOf(page.request, uploadId))[0].locationNote).toBe("Shelf B");
+  await page.getByRole("button", { name: "Confirm update" }).click();
+  await expect(page.getByText("Updated on eBay.")).toBeVisible();
+  await page.reload();
+  await expect(page.getByLabel("Location note")).toHaveValue("Shelf B");
+  await expect(page.getByLabel("Price", { exact: true })).toHaveValue("42.25");
+  await expect(title).toHaveValue(NEW_TITLE);
 });
 
 test("lock fields, give the writer instructions, and rewrite the listing", async ({ page }) => {

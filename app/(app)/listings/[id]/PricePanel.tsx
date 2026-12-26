@@ -159,7 +159,7 @@ export function PricePanel({ item, actions, soldComps, ebayMarketplaceId }: { it
                   className="link-button"
                   aria-label={soldCheckLabel}
                   title={soldCheckLabel}
-                  disabled={checkingSold}
+                  disabled={item.stage === "posted" || checkingSold}
                   onClick={() => void checkSold()}
                 >
                   {checkingSold ? "Checking sold prices…" : sold ? "Re-check" : "Check sold prices"}
@@ -222,7 +222,7 @@ export function PricePanel({ item, actions, soldComps, ebayMarketplaceId }: { it
               type="button"
               className="link-button"
               aria-label="Re-check comparable asking prices"
-              disabled={recheckingActive || item.compsStatus === "loading"}
+              disabled={item.stage === "posted" || recheckingActive || item.compsStatus === "loading"}
               onClick={() => void recheckActive()}
             >
               {recheckingActive ? "Checking…" : active ? "Re-check" : "Check asking prices"}

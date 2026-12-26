@@ -591,7 +591,7 @@ export function ListingDetail({ id, soldComps, ebayMarketplaceId }: { id: string
                 ? "Saving…"
                 : l.saveFailed.has(item.id)
                   ? "Last change not saved"
-                  : "All changes saved"}
+                  : item.stage === "posted" ? "Live on eBay" : "All changes saved"}
             </span>
             {l.saving && (
               <button type="button" className="btn-ghost" onClick={() => void l.flush(item.id)}>
@@ -625,7 +625,7 @@ export function ListingDetail({ id, soldComps, ebayMarketplaceId }: { id: string
             </p>
           )}
           {item.status === "done" && item.listing && (
-            <ListingEditor item={item} actions={l.actions} soldComps={soldComps} ebayMarketplaceId={ebayMarketplaceId} />
+            <ListingEditor key={item.id} item={item} actions={l.actions} soldComps={soldComps} ebayMarketplaceId={ebayMarketplaceId} />
           )}
         </div>
         <div className="detail-side">

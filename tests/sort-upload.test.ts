@@ -106,6 +106,7 @@ const fakeProviders: Providers = {
   ebayAccessToken: unused,
   uploadPhotos: unused,
   publish: unused,
+  liveRecord: unused,
 };
 
 describe.skipIf(!hasTestDb)("sort_upload", () => {
