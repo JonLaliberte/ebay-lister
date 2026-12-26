@@ -8,6 +8,11 @@ test("preview Personal listings and convert a single trial", async ({
   await expect(page.getByText(/Requires fixed price/)).toBeVisible();
   await expect(page.getByText("Store stock")).toHaveCount(0);
   await expect(
+    page.getByRole("checkbox", {
+      name: /Brass desk lamp.*\$22\.50.*Original SKU Personal/,
+    }),
+  ).toBeVisible();
+  await expect(
     page.getByRole("checkbox", { name: /Oak stool/ }),
   ).toBeDisabled();
   const second = page.getByRole("checkbox", { name: /Blue vase/ });

@@ -71,6 +71,7 @@ const strings = z
 const detail = z.object({
   ItemID: z.string().regex(/^\d{1,32}$/),
   SKU: z.string(),
+  Currency: z.string().optional(),
   Title: z.string(),
   SellingStatus: z.object({
     ListingStatus: z.string(),
@@ -171,10 +172,17 @@ function safePhoto(url: string) {
     return false;
   }
 }
+type ActiveListing = {
+  id: string;
+  sku: string;
+  title?: string;
+  price?: string;
+  currency?: string;
+};
 export interface ImportProvider {
   active(
     accept: (id: string, sku: string) => boolean,
-  ): Promise<{ id: string; sku: string }[]>;
+  ): Promise<ActiveListing[]>;
   get(id: string): Promise<Detail>;
   photo(url: string): Promise<Buffer>;
   offer(sku: string, id: string): Promise<string | null>;
@@ -201,14 +209,9 @@ export function ebayImport(token: string): ImportProvider {
         "X-EBAY-API-COMPATIBILITY-LEVEL": "1423",
         "X-EBAY-API-IAF-TOKEN": token,
       },
-      body:
-        "<" +
-        call +
-        'Request xmlns="urn:ebay:apis:eBLBaseComponents">' +
-        body +
-        "</" +
-        call +
-        "Request>",
+      // Match the Trading XML samples from byte zero. Without the declaration
+      // the XML gateway can report a missing soapenv:Body closing tag.
+      body: `<?xml version="1.0" encoding="utf-8"?>\n<${call}Request xmlns="urn:ebay:apis:eBLBaseComponents">${body}</${call}Request>`,
     });
     const data = parser.parse(await res.text())[call + "Response"];
     if (!res.ok || !["Success", "Warning"].includes(data?.Ack))
@@ -228,7 +231,7 @@ export function ebayImport(token: string): ImportProvider {
   }
   return {
     async active(accept) {
-      const result: { id: string; sku: string }[] = [];
+      const result: ActiveListing[] = [];
       for (let page = 1; ; page++) {
         const { ActiveList: list } = await trading(
           "GetMyeBaySelling",
@@ -246,7 +249,17 @@ export function ebayImport(token: string): ImportProvider {
             typeof entry.SKU === "string" &&
             accept(entry.ItemID, entry.SKU)
           )
-            result.push({ id: entry.ItemID, sku: entry.SKU });
+            result.push({
+              id: entry.ItemID,
+              sku: entry.SKU,
+              title: typeof entry.Title === "string" ? entry.Title : undefined,
+              price:
+                typeof entry.SellingStatus?.CurrentPrice === "string"
+                  ? entry.SellingStatus.CurrentPrice
+                  : undefined,
+              currency:
+                typeof entry.Currency === "string" ? entry.Currency : undefined,
+            });
         }
         if (page >= pages) return result;
       }

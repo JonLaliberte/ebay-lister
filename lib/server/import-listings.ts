@@ -28,6 +28,9 @@ export type PreviewRow = {
   id: string;
   title: string;
   reason: string;
+  originalSku?: string;
+  price?: string;
+  currency?: string;
   sku?: string;
   resume?: boolean;
   jobId?: string;
@@ -85,7 +88,7 @@ export async function preview(api: ImportProvider): Promise<Preview> {
   );
   const rows: PreviewRow[] = [];
   const seen = new Set<string>();
-  for (const { id, sku } of active) {
+  for (const { id, sku, title, price, currency } of active) {
     const job = jobs.get(id);
     if (seen.has(id) || (!personal(sku) && !renamed(job, id, sku))) continue;
     const pendingJob = job && job.step !== "done" ? job : undefined;
@@ -119,6 +122,9 @@ export async function preview(api: ImportProvider): Promise<Preview> {
       rows.push({
         id,
         title: item.Title,
+        originalSku: job?.originalSku ?? item.SKU,
+        price: item.SellingStatus.CurrentPrice ?? price,
+        currency: item.Currency ?? currency,
         reason,
         ...jobInfo,
         resume: !!job && !reason,
@@ -128,7 +134,10 @@ export async function preview(api: ImportProvider): Promise<Preview> {
       seen.add(id);
       rows.push({
         id,
-        title: "Listing " + id,
+        title: title || "Listing " + id,
+        originalSku: job?.originalSku ?? sku,
+        price,
+        currency,
         ...jobInfo,
         reason:
           e instanceof ImportError
@@ -143,6 +152,7 @@ export async function preview(api: ImportProvider): Promise<Preview> {
       rows.push({
         id: job.listingId,
         title: "Unfinished import",
+        originalSku: job.originalSku,
         jobId: job.itemId,
         sku: job.sku,
         reason: "No longer found among eligible active listings.",

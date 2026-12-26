@@ -3,6 +3,7 @@ import { useState } from "react";
 import { apiJson, apiPost } from "@/lib/api-client";
 import type { Preview } from "@/lib/server/import-listings";
 import { formatSku } from "@/lib/sku";
+import { formatPrice } from "@/lib/format";
 import { useLister } from "../lister-context";
 import styles from "./page.module.css";
 
@@ -168,6 +169,16 @@ export default function ImportPage() {
                       <span>
                         <strong>{row.title}</strong>
                         <br />#{row.id}
+                        <br />
+                        {row.price && Number.isFinite(Number(row.price))
+                          ? row.currency && row.currency !== "USD"
+                            ? row.currency + " " + row.price
+                            : formatPrice(Number(row.price))
+                          : "Price unavailable"}
+                        {" · Original SKU "}
+                        <code style={{ whiteSpace: "pre-wrap" }}>
+                          {row.originalSku}
+                        </code>
                       </span>
                       <span>
                         {row.notice && (

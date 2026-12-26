@@ -60,6 +60,54 @@ it("explains migration blockers", () => {
   ])
     expect(reason).toContain(why);
 });
+// Adapted from the GetItem ReturnAll / IncludeItemSpecifics sample.
+// https://developer.ebay.com/devzone/xml/docs/Reference/ebay/GetItem.html
+// OAuth replaces the sample's RequesterCredentials with the IAF header.
+it("sends the documented GetItem XML and reads the seller's SKU, price and specifics", async () => {
+  const fetch = vi.fn().mockResolvedValue(
+    new Response(`<?xml version="1.0" encoding="UTF-8"?>
+<GetItemResponse xmlns="urn:ebay:apis:eBLBaseComponents">
+  <Timestamp>2022-04-14T23:27:06.981Z</Timestamp><Ack>Success</Ack><Version>1193</Version>
+  <Item>
+    <AutoPay>true</AutoPay><Currency>USD</Currency><ItemID>123456789012</ItemID>
+    <ListingDuration>GTC</ListingDuration><ListingType>FixedPriceItem</ListingType>
+    <SellingStatus><CurrentPrice currencyID="USD">425.00</CurrentPrice><ListingStatus>Active</ListingStatus></SellingStatus>
+    <Site>US</Site><Title>Laptop &amp; charger</Title><SKU> PeRsOnAl </SKU>
+    <PictureDetails><PictureURL>https://i.ebayimg.com/example.jpg</PictureURL></PictureDetails>
+    <ItemSpecifics><NameValueList><Name>Brand</Name><Value>Apple</Value></NameValueList></ItemSpecifics>
+  </Item>
+</GetItemResponse>`),
+  );
+  vi.stubGlobal("fetch", fetch);
+  try {
+    const item = await ebayImport("test").get("123456789012");
+    expect(fetch).toHaveBeenCalledWith(
+      "https://api.ebay.com/ws/api.dll",
+      expect.objectContaining({
+        method: "POST",
+        headers: expect.objectContaining({
+          "Content-Type": "text/xml",
+          "X-EBAY-API-CALL-NAME": "GetItem",
+          "X-EBAY-API-SITEID": "0",
+          "X-EBAY-API-IAF-TOKEN": "test",
+          "X-EBAY-API-COMPATIBILITY-LEVEL": expect.stringMatching(/^\d+$/),
+        }),
+        body: `<?xml version="1.0" encoding="utf-8"?>
+<GetItemRequest xmlns="urn:ebay:apis:eBLBaseComponents"><DetailLevel>ReturnAll</DetailLevel><ItemID>123456789012</ItemID><IncludeItemSpecifics>true</IncludeItemSpecifics></GetItemRequest>`,
+      }),
+    );
+    expect(item).toMatchObject({
+      ItemID: "123456789012",
+      SKU: " PeRsOnAl ",
+      Title: "Laptop & charger",
+      Currency: "USD",
+      SellingStatus: { CurrentPrice: "425.00", ListingStatus: "Active" },
+    });
+    expect(inspect(item).listing?.item_specifics).toEqual({ Brand: "Apple" });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
 it("pages Trading XML without coercing SKU or item numbers and checks the migration result", async () => {
   const fetch = vi
     .fn()
@@ -162,7 +210,11 @@ describe.skipIf(!hasTestDb)("Personal imports", () => {
     expect(await preview(api)).toMatchObject({
       next: 9,
       rows: [
-        { reason: "Already in the app" },
+        {
+          reason: "Already in the app",
+          originalSku: " Personal ",
+          price: "22.50",
+        },
         { reason: expect.stringContaining("fixed price") },
       ],
     });
