@@ -113,3 +113,16 @@ export const aiUsage = mysqlTable("ai_usage", {
   ms: int("ms").notNull().default(0),
   createdAt: datetime("created_at", { fsp: 3 }).notNull(),
 }, (t) => [index("ai_usage_created_idx").on(t.createdAt)]);
+
+// Stage the local copy outside items until eBay confirms conversion. No
+// incomplete item can enter the normal editing, posting or deletion paths.
+export const ebayImports = mysqlTable("ebay_imports", {
+  listingId: varchar("listing_id", { length: 32 }).primaryKey(),
+  sku: varchar("sku", { length: 50 }).notNull().unique(),
+  originalSku: varchar("original_sku", { length: 50 }).notNull(),
+  itemId: varchar("item_id", { length: 36 }).notNull(),
+  snapshot: longtext("snapshot").notNull(),
+  copied: int("copied").notNull().default(0),
+  step: varchar("step", { length: 16 }).notNull(),
+  offerId: varchar("offer_id", { length: 32 }),
+});

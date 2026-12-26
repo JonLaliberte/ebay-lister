@@ -1,8 +1,10 @@
+import { formatSku } from "@/lib/sku";
+export { formatSku } from "@/lib/sku";
 import { isAllowedModel, REVIEW_MODEL } from "@/lib/models";
 import { eq, sql } from "drizzle-orm";
 import { getDb } from "./db";
 import { fromJson, toJson } from "./json";
-import { items, settings } from "./schema";
+import { ebayImports, items, settings } from "./schema";
 import { withDeadlockRetry } from "./tx";
 
 // Small server-side key/value store. Values are JSON in a longtext column.
@@ -27,23 +29,20 @@ export async function setSetting(key: string, value: unknown): Promise<void> {
 }
 
 export async function reviewModel(): Promise<string | null> {
-  const model = (await getSetting<string | null>("review_model", null)) ?? REVIEW_MODEL;
+  const model =
+    (await getSetting<string | null>("review_model", null)) ?? REVIEW_MODEL;
   return model !== "off" && isAllowedModel(model) ? model : null;
 }
 
 const SKU_KEY = "next_sku_number";
 
-// "Personal-0001" … "Personal-9999", then "Personal-10000" onward (padding is a
-// minimum width, never a cap).
-export function formatSku(n: number): string {
-  return `Personal-${String(n).padStart(4, "0")}`;
-}
-
 // Hands out the next SKU. The counter row is locked for the length of the
 // transaction, so concurrent callers queue behind each other and never share
 // a number. eBay's Inventory API keys items by SKU, so a duplicate would
 // overwrite an earlier listing.
-export async function allocateSku(): Promise<string> {
+export async function allocateSku(
+  reservation?: Omit<typeof ebayImports.$inferInsert, "sku">,
+): Promise<string> {
   const db = getDb();
   // Create the counter outside the transaction: concurrent INSERT IGNOREs
   // inside it would each hold a shared lock and then deadlock on the upgrade.
@@ -53,39 +52,40 @@ export async function allocateSku(): Promise<string> {
     .values({ key: SKU_KEY, value: "1", updatedAt: new Date() });
   return withDeadlockRetry(() =>
     db.transaction(async (tx) => {
-      const [row] = await tx
-        .select({ value: settings.value })
-        .from(settings)
-        .where(eq(settings.key, SKU_KEY))
-        .for("update");
-      const n = fromJson<number>(row?.value, 1);
-      // The counter can fall behind the items table — e.g. it was reset or
-      // rewound (a partial restore, a manual edit) while items.sku rows
-      // allocated after that point still exist — so never hand out a number
-      // an existing item already has: eBay's Inventory API keys listings by
-      // SKU, so it would collide with that item's live listing. Computed in
-      // the same transaction as the counter bump, under the same lock, so no
-      // concurrent caller can slip an item in between this read and the
-      // write below. This does NOT cover a full database restore (the items
-      // rows revert along with the counter, so numbers issued after the
-      // backup can be handed out again) or listings created outside this app
-      // under a Personal-N SKU; post_item's alreadyListed handling is what
-      // catches those.
-      const [maxRow] = await tx
-        .select({
-          maxExisting: sql<number>`COALESCE(MAX(CAST(SUBSTRING(${items.sku}, 10) AS UNSIGNED)), 0)`,
-        })
-        .from(items)
-        .where(sql`${items.sku} LIKE 'Personal-%'`);
-      // MariaDB drivers can hand aggregate results back as strings; Number()
-      // normalizes either way (mirrors queue.ts's countActiveJobs).
-      const maxExisting = Number(maxRow?.maxExisting ?? 0);
-      const next = Math.max(n, maxExisting + 1);
+      const next = await nextSkuNumber(tx, true);
       await tx
         .update(settings)
         .set({ value: String(next + 1), updatedAt: new Date() })
         .where(eq(settings.key, SKU_KEY));
-      return formatSku(next);
+      const sku = formatSku(next);
+      if (reservation)
+        await tx.insert(ebayImports).values({ ...reservation, sku });
+      return sku;
     }),
+  );
+}
+
+export async function nextSkuNumber(db = getDb(), lock = false) {
+  const query = db
+    .select({ value: settings.value })
+    .from(settings)
+    .where(eq(settings.key, SKU_KEY));
+  const [row] = await (lock ? query.for("update") : query);
+  // A restored counter may lag either posted items or unfinished imports.
+  const [existing] = await db
+    .select({
+      n: sql<number>`MAX(CAST(SUBSTRING(${items.sku}, 10) AS UNSIGNED))`,
+    })
+    .from(items)
+    .where(sql`${items.sku} LIKE 'Personal-%'`);
+  const [reserved] = await db
+    .select({
+      n: sql<number>`MAX(CAST(SUBSTRING(${ebayImports.sku}, 10) AS UNSIGNED))`,
+    })
+    .from(ebayImports);
+  return Math.max(
+    fromJson<number>(row?.value, 1),
+    Number(existing.n ?? 0) + 1,
+    Number(reserved.n ?? 0) + 1,
   );
 }

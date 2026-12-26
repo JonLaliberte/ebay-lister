@@ -87,6 +87,7 @@ export function usage(stage: string): AiUsage {
 // Providers that succeed instantly. Tests override the calls they exercise.
 export function testProviders(overrides: Partial<Providers> = {}): Providers {
   return {
+    ebayImport: () => { throw new Error("Unexpected eBay import"); },
     liveRecord: async () => { throw new Error("Unexpected live update"); },
     sortPhotos: async () => {
       throw new Error("sortPhotos is not used in this test");

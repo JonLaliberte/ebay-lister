@@ -1,3 +1,4 @@
+import { fakeImport } from "./fake-import";
 import { EBAY_CURRENCY, EBAY_MARKETPLACE_ID } from "@/lib/ebay/config";
 import { descriptionToHtml } from "@/lib/description";
 import { reportUsage, type AiUsage } from "@/lib/ai-usage";
@@ -33,10 +34,17 @@ const published = new Map<string, { listingId: string; offerId: string }>();
 
 export const fakeRecords = new Map<string, Record<string, unknown>>();
 
+function importFixtures() {
+  const fixtures = fakeImport(fakeRecords);
+  fixtures.listings.push({ ...fixtures.listings[0], ItemID: "220000000099", Title: "Blue vase" });
+  return fixtures;
+}
+let imports = importFixtures();
 export function resetFakeProviders(): void {
   fakePublishCalls.length = 0;
   published.clear();
   fakeRecords.clear();
+  imports = importFixtures();
 }
 
 function usage(stage: string, model: string | undefined): AiUsage[] {
@@ -52,6 +60,7 @@ function usage(stage: string, model: string | undefined): AiUsage[] {
 const skuNumber = (sku: string) => Number(sku.replace(/\D/g, "")) || 0;
 
 export const fakeProviders: Providers = {
+  ebayImport: () => imports.api,
   async review(_item, _images, model) {
     return { problems: [], usage: usage("review", model) };
   },

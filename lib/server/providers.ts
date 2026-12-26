@@ -1,3 +1,4 @@
+import { ebayImport } from "@/lib/ebay/import";
 import type { AiUsage } from "@/lib/ai-usage";
 import { getAccessToken } from "@/lib/ebay/session";
 import {
@@ -53,6 +54,7 @@ export interface PrepareFailure {
   usage: AiUsage[];
 }
 export interface Providers {
+  ebayImport: typeof ebayImport;
   liveRecord: typeof liveRecord;
   review: typeof reviewListing;
   sortPhotos(images: WireImage[], model?: string): Promise<SortResult>;
@@ -206,6 +208,7 @@ export function fitImageBudget(images: WireImage[]): WireImage[] {
 // ── Real providers ───────────────────────────────────────────────────────────
 
 export const realProviders: Providers = {
+  ebayImport,
   review: reviewListing,
   async sortPhotos(images, model) {
     const client = openaiClient();

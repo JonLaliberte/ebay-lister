@@ -106,6 +106,7 @@ const fakeProviders: Providers = {
   ebayAccessToken: unused,
   uploadPhotos: unused,
   publish: unused,
+  ebayImport: () => { throw new Error("Unexpected eBay import"); },
   liveRecord: unused,
 };
 

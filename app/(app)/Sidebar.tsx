@@ -30,6 +30,7 @@ export function Sidebar() {
         <Link href="/listings" aria-current={onListings ? "page" : undefined}>
           Listings <span className="nav-count">{items.length}</span>
         </Link>
+        <Link href="/import" aria-current={pathname === "/import" ? "page" : undefined}>Import</Link>
         <Link href="/settings" aria-current={pathname === "/settings" ? "page" : undefined}>
           Settings
         </Link>

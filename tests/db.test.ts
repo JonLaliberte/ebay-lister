@@ -103,6 +103,7 @@ describe.skipIf(!hasTestDb)("database foundation", () => {
       "ai_usage",
       "deleted_items",
       "ebay_connection",
+      "ebay_imports",
       "items",
       "jobs",
       "photos",

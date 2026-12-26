@@ -221,7 +221,7 @@ interface EbayResp {
   text: string;
 }
 
-async function ebayRequest(
+export async function ebayRequest(
   accessToken: string,
   method: string,
   url: string,
@@ -582,7 +582,7 @@ export function reconcileAspects(
 
 // ── eBay error parsing (from the script) ─────────────────────────────────────
 
-function errorIds(r: Pick<EbayResp, "json">): number[] {
+export function errorIds(r: Pick<EbayResp, "json">): number[] {
   try {
     return (r.json?.errors || []).map((e: any) => Number(e.errorId || 0));
   } catch {
