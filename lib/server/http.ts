@@ -12,6 +12,7 @@ import {
   PhotoClaimedError,
   PhotoTooLargeError,
   UploadClosedError,
+  UploadPhotoMovedError,
   UploadNotFoundError,
 } from "@/lib/server/uploads";
 
@@ -49,6 +50,8 @@ export function errorResponse(context: string, e: unknown): NextResponse {
   if (e instanceof StageError) return jsonError(409, "STAGE", e.message);
   if (e instanceof UploadClosedError)
     return jsonError(409, "CLOSED", e.message);
+  if (e instanceof UploadPhotoMovedError)
+    return jsonError(409, "PHOTO_MOVED", e.message);
   if (e instanceof PhotoTooLargeError)
     return jsonError(413, "TOO_LARGE", e.message);
   if (e instanceof PhotoClaimedError)

@@ -1000,6 +1000,29 @@ textarea {
   border-radius: var(--radius-sm);
 }
 
+.capture-shots li {
+  position: relative;
+  padding-top: 0.25rem;
+  min-height: 3.5rem;
+}
+
+.capture-remove {
+  position: absolute;
+  top: 0.25rem;
+  right: 0;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid white;
+  border-radius: 50%;
+  background: #222;
+  color: white;
+  font: 1.5rem/1 system-ui, sans-serif;
+  cursor: pointer;
+}
+
 .capture-shots .failed {
   color: var(--color-danger);
 }

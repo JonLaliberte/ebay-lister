@@ -10,6 +10,7 @@ import {
   confirmItems,
   getItemRow,
   ItemNotFoundError,
+  removeLockedPhoto,
 } from "@/lib/server/items";
 import { toUploadView } from "@/lib/server/views";
 import type { UploadView } from "@/lib/types";
@@ -28,6 +29,7 @@ export class InvalidUploadPhotoError extends Error {} // bad id, empty body, id 
 // The photo already arrived in another upload → 400 with its own code, so a
 // phone resending a shot whose first answer was lost knows it is safe here.
 export class PhotoClaimedError extends InvalidUploadPhotoError {}
+export class UploadPhotoMovedError extends Error {} // photo moved to another listing → 409
 
 function mediaTypeOf(contentType: string): string {
   const t = contentType.split(";")[0].trim().toLowerCase();
@@ -55,6 +57,13 @@ function assertPhotoClaimable(
 ): void {
   if (existing && existing.uploadId !== uploadId)
     throw new PhotoClaimedError("That photo id belongs to another upload.");
+}
+
+function assertPhotoId(photoId: string): void {
+  if (!PHOTO_ID.test(photoId))
+    throw new InvalidUploadPhotoError(
+      "Photo id must be 1–36 letters, numbers or hyphens.",
+    );
 }
 
 /**
@@ -95,10 +104,7 @@ export async function addUploadPhoto(
   bytes: Uint8Array,
   contentType: string,
 ): Promise<void> {
-  if (!PHOTO_ID.test(photoId))
-    throw new InvalidUploadPhotoError(
-      "Photo id must be 1–36 letters, numbers or hyphens.",
-    );
+  assertPhotoId(photoId);
   if (bytes.byteLength === 0)
     throw new InvalidUploadPhotoError("The photo is empty.");
   if (bytes.byteLength > MAX_PHOTO_BYTES)
@@ -135,6 +141,8 @@ export async function addUploadPhoto(
         .where(eq(photos.id, photoId))
         .for("update");
       assertPhotoClaimable(existing, uploadId);
+      if (existing?.removedAt)
+        throw new InvalidUploadPhotoError("That photo was removed.");
 
       // Taken after every lock this transaction needs, so a run that waited
       // behind another transaction's lock (or was rerun by withDeadlockRetry)
@@ -172,6 +180,48 @@ export async function addUploadPhoto(
       // Insert new rows before writing, so competing uploads cannot both
       // replace the original for an id that was absent at the pre-check.
       await putOriginal(photoId, bytes);
+    }),
+  );
+}
+
+/** Removes a shot and prevents any in-flight PUT from bringing it back. */
+export async function removeUploadPhoto(uploadId: string, photoId: string): Promise<void> {
+  assertPhotoId(photoId);
+  await withDeadlockRetry(() =>
+    getDb().transaction(async (tx) => {
+      const [upload] = await tx.select().from(uploads).where(eq(uploads.id, uploadId)).for("update");
+      assertUploadOpen(upload);
+      const [photo] = await tx.select().from(photos).where(eq(photos.id, photoId)).for("update");
+      assertPhotoClaimable(photo, uploadId);
+      if (photo?.removedAt) return;
+      // Until Done, shots for a listing can still be in the upload's inbox.
+      // A shot attached to a different listing is owned by that listing now.
+      if (photo?.itemId != null && photo.itemId !== upload.itemId)
+        throw new UploadPhotoMovedError("That photo was moved to another listing.");
+
+      const [target] = upload.itemId
+        ? await tx.select().from(items).where(eq(items.id, upload.itemId)).for("update")
+        : [];
+      if (target) assertPhotosMutable(target);
+      const owner = photo?.itemId ? target : undefined;
+      const now = new Date();
+      if (photo) {
+        await removeLockedPhoto(tx, photo, owner ?? null, now);
+      } else {
+        // The browser can abort before the PUT reaches its transaction.
+        await tx.insert(photos).values({
+          id: photoId,
+          uploadId,
+          mediaType: "application/octet-stream",
+          removedAt: now,
+          createdAt: now,
+          updatedAt: now,
+        });
+      }
+      await tx.update(uploads).set({
+        photoCount: photo ? Math.max(0, upload.photoCount - 1) : upload.photoCount,
+        updatedAt: now,
+      }).where(eq(uploads.id, uploadId));
     }),
   );
 }

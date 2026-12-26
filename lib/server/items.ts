@@ -992,18 +992,7 @@ export async function updatePhoto(
     // withDeadlockRetry) still stamps updatedAt at commit time.
     const now = new Date();
 
-    if (changes.removed) {
-      if (row) assertPhotosMutable(row);
-      await tx
-        .update(photos)
-        .set({ removedAt: now, itemId: null, position: 0, updatedAt: now })
-        .where(eq(photos.id, photoId));
-      if (row) {
-        await renumber(tx, row.id, await itemPhotoIds(tx, row.id), now);
-        await markPhotosChanged(tx, row, now);
-      }
-      return;
-    }
+    if (changes.removed) return removeLockedPhoto(tx, photo, row, now);
 
     if (
       changes.analysisSelected !== undefined &&
@@ -1015,6 +1004,25 @@ export async function updatePhoto(
         .where(eq(photos.id, photoId));
     }
   });
+}
+
+// Shared by the photo editor and open uploads after locking the photo and
+// its owner. Retention handles the original and variants.
+export async function removeLockedPhoto(
+  tx: Tx,
+  photo: PhotoRow,
+  owner: ItemRow | null,
+  now: Date,
+): Promise<void> {
+  if (owner) assertPhotosMutable(owner);
+  await tx
+    .update(photos)
+    .set({ removedAt: now, itemId: null, position: 0, updatedAt: now })
+    .where(eq(photos.id, photo.id));
+  if (owner) {
+    await renumber(tx, owner.id, await itemPhotoIds(tx, owner.id), now);
+    await markPhotosChanged(tx, owner, now);
+  }
 }
 
 /**

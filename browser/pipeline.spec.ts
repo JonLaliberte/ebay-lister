@@ -626,7 +626,11 @@ test.describe("taking photos on a phone", () => {
     await page.route("**/api/uploads/*/photos/*", (r) => r.abort());
     await take("Take photo", 1);
     await take("Take photo", 2);
-    await expect(page.getByText("3 photos in this batch · 2 still to send")).toBeVisible();
+    await take("Take photo", 3);
+    await expect(page.getByText("4 photos in this batch · 3 still to send")).toBeVisible();
+    page.once("dialog", (dialog) => dialog.accept());
+    await page.getByRole("button", { name: "Remove shot 4" }).tap();
+    await expect(page.getByText("3 photos in this batch · 2 still to send", { exact: true })).toBeVisible();
     await expect(page.getByText(/saved on this phone/)).toBeVisible();
     await page.reload();
     await expect(page.getByRole("button", { name: "Continue taking photos" })).toBeVisible();
@@ -646,19 +650,26 @@ test.describe("taking photos on a phone", () => {
     const items = await itemsOf(page.request, upload.id);
     expect(items.map((i) => i.photoIds.length)).toEqual([2, 2]);
 
-    // On a listing: two shots, added to it together after Done.
+    // On a listing: remove a sent shot and add the remaining two on Done.
     await page.goto(`/listings/${items[0].id}`);
     await take("Take photo", 0);
     await take("Take photo", 1);
+    await take("Take photo", 2);
+    await expect(page.getByText("3 photos in this session · all sent")).toBeVisible();
+    page.once("dialog", (dialog) => dialog.accept());
+    await page.getByRole("button", { name: "Remove shot 3" }).tap();
     await expect(page.getByText("2 photos in this session · all sent")).toBeVisible();
     expect((await itemsOf(page.request, upload.id))[0].photoIds).toHaveLength(2);
     await page.getByRole("button", { name: "Done", exact: true }).click();
     await expect(page.getByRole("img", { name: "Photo 4" })).toBeVisible();
+    expect((await itemsOf(page.request, upload.id))[0].photoIds).toHaveLength(4);
 
     // A shot is refused, then the listing is deleted on another device: the
     // controls to get out of the session stay reachable.
     await page.route("**/api/uploads/*/photos/*", (r) =>
-      r.fulfill({ status: 413, json: { ok: false, code: "TOO_LARGE", error: "Too large for the test." } }),
+      r.request().method() === "PUT"
+        ? r.fulfill({ status: 413, json: { ok: false, code: "TOO_LARGE", error: "Too large for the test." } })
+        : r.continue(),
     );
     await take("Take photo", 2);
     await expect(page.getByText(/could not be sent: Too large/)).toBeVisible();

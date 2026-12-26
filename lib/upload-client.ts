@@ -64,15 +64,21 @@ export function putPhoto(
   contentType: string,
   onProgress: (loaded: number, total: number) => void,
   stallMs?: number,
+  signal?: AbortSignal,
 ): Promise<void> {
   return new Promise((resolve, reject) => {
+    signal?.throwIfAborted();
     const xhr = new XMLHttpRequest();
+    const abort = () => xhr.abort();
     let stall: ReturnType<typeof setTimeout> | undefined;
     const watchStall = () => {
       clearTimeout(stall);
       if (stallMs) stall = setTimeout(() => xhr.abort(), stallMs);
     };
-    xhr.onloadend = () => clearTimeout(stall);
+    xhr.onloadend = () => {
+      clearTimeout(stall);
+      signal?.removeEventListener("abort", abort);
+    };
     xhr.onabort = () =>
       reject(new UploadPutError("The connection stalled while uploading.", true));
     xhr.open(
@@ -102,6 +108,7 @@ export function putPhoto(
     };
     xhr.onerror = () =>
       reject(new UploadPutError("Network error while uploading.", true));
+    signal?.addEventListener("abort", abort, { once: true });
     watchStall();
     xhr.send(file);
   });

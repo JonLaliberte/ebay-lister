@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { guardMutationOrigin } from "@/lib/api-guard";
-import { addUploadPhoto, MAX_PHOTO_BYTES } from "@/lib/server/uploads";
+import { guardApiRequest, guardMutationOrigin } from "@/lib/api-guard";
+import { addUploadPhoto, MAX_PHOTO_BYTES, removeUploadPhoto } from "@/lib/server/uploads";
 import { errorResponse, jsonError } from "@/lib/server/http";
 
 // Reads the body in chunks and stops as soon as it exceeds `limit`, instead
@@ -73,5 +73,20 @@ export async function PUT(
     return NextResponse.json({ ok: true });
   } catch (e) {
     return errorResponse("uploads-photo", e);
+  }
+}
+
+export async function DELETE(
+  req: NextRequest,
+  { params }: { params: Promise<{ id: string; photoId: string }> },
+) {
+  const denied = guardApiRequest(req);
+  if (denied) return denied;
+  const { id, photoId } = await params;
+  try {
+    await removeUploadPhoto(id, photoId);
+    return NextResponse.json({ ok: true });
+  } catch (e) {
+    return errorResponse("uploads-photo-delete", e);
   }
 }

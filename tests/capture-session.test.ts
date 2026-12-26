@@ -32,7 +32,8 @@ function setup() {
     create: null as Error | null,
     itemGone: false,
     complete: null as Error | null,
-    put: (_uploadId: string, _name: string): Error | null => null,
+    put: (_uploadId: string, _name: string, _signal: AbortSignal): Error | null | Promise<Error | null> => null,
+    remove: (): Error | null => null,
   };
   let uploads = 0;
   let photos = 0;
@@ -55,10 +56,15 @@ function setup() {
         calls.push(itemId ? `create for ${itemId}` : "create");
         return { id: `u${++uploads}` };
       },
-      putPhoto: async (uploadId, shot, bytes) => {
-        const error = net.put(uploadId, shot.name);
+      putPhoto: async (uploadId, shot, bytes, signal) => {
+        const error = await net.put(uploadId, shot.name, signal);
         if (error) throw error;
         calls.push(`put ${uploadId} ${await bytes.text()}`);
+      },
+      removePhoto: async (uploadId, photoId) => {
+        const error = net.remove();
+        if (error) throw error;
+        calls.push(`remove ${uploadId} ${photoId}`);
       },
       completeUpload: async (id) => {
         if (net.complete) throw net.complete;
@@ -74,6 +80,84 @@ const settled = () => new Promise((r) => setTimeout(r, 10));
 const states = (s: CaptureSession) => s.getState().shots.map((x) => x.state);
 
 describe("CaptureSession", () => {
+  it("drops a waiting shot from storage without sending it after reload", async () => {
+    const { calls, net, phone, open, closeTabs } = setup();
+    net.create = new TypeError("Offline");
+    const first = open();
+    await first.add([photo("remove me"), photo("keep me")]);
+    await settled();
+    first.remove("p1");
+    await settled();
+    expect(phone.shots.has("p1")).toBe(false);
+    net.create = null;
+    closeTabs();
+    const next = open();
+    await next.restore();
+    next.finish();
+    await settled();
+    expect(calls).toEqual(["create", "put u1 keep me", "complete u1"]);
+  });
+
+  it("aborts a sending shot and clears any server copy before Done", async () => {
+    const { calls, net, phone, open } = setup();
+    const aborted = vi.fn();
+    net.put = (_id, name, signal) => name === "remove me"
+      ? new Promise((resolve) => signal.addEventListener("abort", () => {
+          aborted();
+          resolve(offline());
+        }))
+      : null;
+    const s = open();
+    await s.add([photo("remove me"), photo("keep me")]);
+    await vi.waitFor(() => expect(states(s)).toEqual(["sending", "waiting"]));
+    s.remove("p1");
+    s.finish();
+    await settled();
+    expect(aborted).toHaveBeenCalledOnce();
+    expect(calls).toEqual(["create", "remove u1 p1", "put u1 keep me", "complete u1"]);
+    expect(phone.shots.size).toBe(0);
+  });
+
+  it("retries removing a sent listing shot across a reload before completing", async () => {
+    const { calls, net, phone, open, closeTabs } = setup();
+    const first = open();
+    await first.add([photo("a")], "item-1");
+    await settled();
+    net.remove = () => new TypeError("Offline");
+    first.remove("p1");
+    first.finish();
+    await settled();
+    expect(phone.shots.get("p1")).toMatchObject({ removing: true, bytes: null });
+    expect(calls).toEqual(["create for item-1", "put u1 a"]);
+    net.remove = () => null;
+    closeTabs();
+    await open().restore();
+    await settled();
+    expect(calls).toEqual(["create for item-1", "put u1 a", "remove u1 p1", "complete u1"]);
+    expect(phone.shots.size).toBe(0);
+  });
+
+  it.each(["STAGE", "PHOTO_MOVED"])("reports a final %s removal refusal and continues through Done", async (code) => {
+    const { calls, net, phone, open } = setup();
+    const message = code === "STAGE"
+      ? "Photos can't change on a posted item."
+      : "That photo was moved to another listing.";
+    const remove = vi.fn(() => new ApiError(message, 409, { code }));
+    net.remove = remove;
+    const s = open();
+    await s.add([photo("already sent")], "item-1");
+    await settled();
+    s.remove("p1");
+    await s.add([photo("keep sending")]);
+    s.finish();
+    await settled();
+    expect(remove).toHaveBeenCalledOnce();
+    expect(calls).toEqual(["create for item-1", "put u1 already sent", "put u1 keep sending", "complete u1"]);
+    expect(s.getState()).toMatchObject({ open: false, retrying: "" });
+    expect(s.getState().removalError).toContain(message);
+    expect(phone.shots.size).toBe(0);
+  });
+
   it("puts shots taken one at a time in one upload and completes it once, on Done", async () => {
     const { phone, calls, open } = setup();
     const s = open();

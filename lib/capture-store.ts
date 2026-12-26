@@ -20,7 +20,8 @@ export interface SavedShot {
   type: string;
   size: number;
   thumb?: string;
-  bytes: ArrayBuffer | null; // null: the server has it
+  bytes: ArrayBuffer | null; // null: sent or pending removal
+  removing?: boolean;
 }
 
 export interface CaptureStore {

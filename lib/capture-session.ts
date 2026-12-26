@@ -8,7 +8,7 @@
 // between screens keeps it going, and it is restored after a reload.
 
 import { useSyncExternalStore } from "react";
-import { ApiError, apiJson, apiPost } from "@/lib/api-client";
+import { ApiError, apiDelete, apiJson, apiPost } from "@/lib/api-client";
 import {
   indexedDbCaptureStore,
   type CaptureStore,
@@ -23,7 +23,7 @@ import {
   UploadPutError,
 } from "@/lib/upload-client";
 
-export type ShotState = "waiting" | "sending" | "done" | "failed";
+export type ShotState = "waiting" | "sending" | "done" | "failed" | "removing";
 
 export interface Shot {
   photoId: string;
@@ -36,6 +36,7 @@ export interface Shot {
   error?: string;
   saved: boolean; // survives a reload
   attempts: number; // times the server answered with an error
+  attempted?: boolean; // the server may have received a PUT
 }
 
 export interface CaptureState {
@@ -51,6 +52,7 @@ export interface CaptureState {
   shots: Shot[];
   retrying: string; // why sending is paused; it is tried again by itself
   error: string;
+  removalError: string;
   notice: string;
 }
 
@@ -60,7 +62,8 @@ export interface CaptureDeps {
   claim: (sessionId: string) => Promise<boolean>;
   release: (sessionId: string) => void;
   createUpload: (itemId: string | null) => Promise<{ id: string }>;
-  putPhoto: (uploadId: string, shot: Shot, bytes: Blob) => Promise<void>;
+  putPhoto: (uploadId: string, shot: Shot, bytes: Blob, signal: AbortSignal) => Promise<void>;
+  removePhoto: (uploadId: string, photoId: string) => Promise<void>;
   completeUpload: (uploadId: string) => Promise<void>;
   newPhotoId: () => string;
   newSessionId: () => string;
@@ -79,6 +82,7 @@ export const NO_CAPTURE: CaptureState = Object.freeze({
   shots: [],
   retrying: "",
   error: "",
+  removalError: "",
   notice: "",
 }) as CaptureState;
 
@@ -96,6 +100,9 @@ export class CaptureSession {
   private serverListeners = new Set<() => void>();
   private photos = new Map<string, Blob>(); // unsent shots only
   private ready = new Set<string>(); // saved, or known not to be savable
+  private sending: { photoId: string; controller: AbortController } | null = null;
+  private removalWrites = new Map<string, Promise<boolean>>();
+  private closedUploadId: string | null = null;
   private id = "";
   private startedAt = 0;
   private writes: Promise<unknown> = Promise.resolve();
@@ -129,7 +136,8 @@ export class CaptureSession {
 
   // Closing the page now would lose a shot that is neither sent nor saved.
   atRisk(): boolean {
-    return this.state.shots.some((s) => s.state !== "done" && !s.saved);
+    return this.removalWrites.size > 0 ||
+      this.state.shots.some((s) => s.state !== "done" && !s.saved);
   }
 
   // Picks up the session a reload interrupted. Safe to call repeatedly.
@@ -178,9 +186,10 @@ export class CaptureSession {
       uploadId: session.uploadId,
       itemId: session.itemId,
       finishing: session.finishing,
-      shots: shots.map(({ bytes, sessionId: _, ...s }) => ({
+      shots: shots.map(({ bytes, removing, sessionId: _, ...s }) => ({
         ...s,
-        state: bytes ? "waiting" : "done",
+        state: removing ? "removing" : bytes ? "waiting" : "done",
+        attempted: !!session.uploadId,
         saved: true,
         attempts: 0,
       })),
@@ -203,7 +212,7 @@ export class CaptureSession {
       this.startedAt = Date.now();
       // Before anything is saved, so no other tab picks the new session up.
       void this.write(() => this.deps.claim(id));
-      this.set({ open: true, uploadId: null, itemId, shots: [] });
+      this.set({ open: true, uploadId: null, itemId, shots: [], removalError: "" });
     }
     this.set({ resumed: false, notice: "" });
     await Promise.all(accepted.map((file) => this.addOne(file)));
@@ -224,12 +233,14 @@ export class CaptureSession {
     this.set({ shots: [...this.state.shots, shot] });
     try {
       const bytes = await file.arrayBuffer();
+      if (!this.photos.has(shot.photoId)) return;
       await this.saveShot(shot, bytes);
       this.update(shot.photoId, { saved: true });
     } catch {
       // Out of space or no storage: it is still sent from memory.
     }
     // Only now, so marking it sent can't be overtaken by the save above.
+    if (!this.photos.has(shot.photoId)) return;
     this.ready.add(shot.photoId);
     void this.pump();
     await this.addThumb(shot.photoId, file);
@@ -270,12 +281,34 @@ export class CaptureSession {
   }
 
   removeFailed(): void {
-    const failed = this.state.shots.filter((s) => s.state === "failed");
-    this.forget(failed);
-    this.set({ shots: this.state.shots.filter((s) => s.state !== "failed") });
-    // Nothing left here or on the server: the session is over.
-    if (!this.state.shots.length && !this.state.uploadId) this.closeBatch("", "");
+    for (const shot of this.state.shots)
+      if (shot.state === "failed") this.remove(shot.photoId);
+  }
+
+  remove(photoId: string): void {
+    const shot = this.state.shots.find((s) => s.photoId === photoId);
+    if (!shot || shot.state === "removing" || this.state.completing) return;
+    this.update(photoId, { state: "removing", error: undefined });
+    this.photos.delete(photoId);
+    this.ready.delete(photoId);
+    if (this.sending?.photoId === photoId) this.sending.controller.abort();
+    const write = this.saveRemoval(shot);
+    this.removalWrites.set(photoId, write);
+    void write.then((saved) => {
+      if (saved) this.removalWrites.delete(photoId);
+    });
     this.wake();
+  }
+
+  private saveRemoval(shot: Shot): Promise<boolean> {
+    const { photoId } = shot;
+    const write = this.state.uploadId && shot.attempted
+      ? this.saveShot({ ...shot, state: "removing" }, null)
+      : this.write(() => this.deps.store.deleteShots([photoId]));
+    // A phone with unavailable storage can still remove a memory-only shot.
+    return write.then(() => true, () =>
+      !this.state.shots.some((s) => s.photoId === photoId && s.saved),
+    );
   }
 
   // The server says this upload no longer takes photos (finished on another
@@ -283,6 +316,10 @@ export class CaptureSession {
   closedOnServer(uploadId: string): void {
     if (!this.state.open || this.state.uploadId !== uploadId || this.state.completing)
       return;
+    if (this.state.shots.some((s) => s.state === "removing")) {
+      this.closedUploadId = uploadId;
+      return;
+    }
     this.closeBatch(CLOSED_NOTICE, "That batch was already finished.");
     this.wake();
   }
@@ -312,6 +349,12 @@ export class CaptureSession {
   private async step(): Promise<Step> {
     const { open, shots, uploadId, finishing } = this.state;
     if (!open) return "idle";
+    const removing = shots.find((s) => s.state === "removing");
+    if (removing) return this.removePending(uploadId, removing);
+    if (uploadId && this.closedUploadId === uploadId) {
+      this.closeBatch(CLOSED_NOTICE, "That batch was already finished.");
+      return "more";
+    }
     const next = shots.find(
       (s) => s.state === "waiting" && (s.saved || this.ready.has(s.photoId)),
     );
@@ -319,6 +362,45 @@ export class CaptureSession {
     if (finishing && shots.every((s) => s.state === "done"))
       return this.complete(uploadId);
     return "idle";
+  }
+
+  private async removePending(uploadId: string | null, shot: Shot): Promise<Step> {
+    const { photoId } = shot;
+    const write = this.removalWrites.get(photoId);
+    if (write) {
+      if (!(await write) && !(await this.saveRemoval(shot))) {
+        return this.pause(new Error("Could not remove the photo from this phone."));
+      }
+      this.removalWrites.delete(photoId);
+    }
+    if (uploadId && shot.attempted) {
+      try {
+        await this.deps.removePhoto(uploadId, photoId);
+      } catch (e) {
+        const code = e instanceof ApiError ? e.body.code : "";
+        const message = `Could not remove the photo. ${errorText(e)}`;
+        if (code === "CLOSED" || code === "NOT_FOUND") {
+          this.set({ removalError: message });
+          this.closeBatch(CLOSED_NOTICE, "");
+          return "more";
+        }
+        if (code !== "STAGE" && code !== "PHOTO_MOVED" && code !== "PHOTO_CLAIMED")
+          return this.pause(new Error(message));
+        this.set({
+          removalError: code === "STAGE" ? `${message} Any copy sent stays in the upload.` : message,
+        });
+      }
+      // The stored marker contains no photo bytes. If cleanup fails here,
+      // a reload can safely repeat the DELETE.
+      this.forget([shot]);
+      this.serverChanged();
+    }
+    this.set({
+      shots: this.state.shots.filter((s) => s.photoId !== photoId),
+      retrying: "",
+    });
+    if (!this.state.shots.length && !this.state.uploadId) this.closeBatch("", "");
+    return "more";
   }
 
   private async create(): Promise<Step> {
@@ -352,18 +434,20 @@ export class CaptureSession {
       this.update(photoId, { state: "failed", error: "The photo is no longer on this phone." });
       return "more";
     }
-    this.update(photoId, { state: "sending", error: undefined });
+    const controller = new AbortController();
+    this.sending = { photoId, controller };
+    this.update(photoId, { state: "sending", attempted: true, error: undefined });
     try {
-      await this.deps.putPhoto(uploadId, shot, photo);
+      await this.deps.putPhoto(uploadId, shot, photo, controller.signal);
     } catch (e) {
+      if (controller.signal.aborted) return "more";
       const { status, code, retryable } =
         e instanceof UploadPutError ? e : { status: 0, code: "", retryable: true };
       // PHOTO_CLAIMED: it did arrive, in the batch that has closed since.
       if (code !== "PHOTO_CLAIMED") {
         this.update(photoId, { state: "waiting" });
         if (status === 409 || status === 404) {
-          if (this.state.uploadId === uploadId)
-            this.closeBatch(CLOSED_NOTICE, "That batch was already finished.");
+          this.closedOnServer(uploadId);
           return "more";
         }
         // Signed out: kept until the owner has signed in again.
@@ -376,7 +460,10 @@ export class CaptureSession {
         this.update(photoId, { state: "failed", error: errorText(e) });
         return "more";
       }
+    } finally {
+      this.sending = null;
     }
+    if (controller.signal.aborted) return "more";
     this.update(photoId, { state: "done" });
     this.set({ retrying: "" });
     this.photos.delete(photoId);
@@ -425,8 +512,11 @@ export class CaptureSession {
   // This upload takes no more photos. Shots it didn't get stay in the session
   // for a new upload; with none, the session is over.
   private closeBatch(leftoverNotice: string, endNotice: string): void {
-    const left = this.state.shots.filter((s) => s.state !== "done");
-    this.forget(this.state.shots.filter((s) => s.state === "done"));
+    this.closedUploadId = null;
+    const left = this.state.shots
+      .filter((s) => s.state !== "done" && s.state !== "removing")
+      .map((s) => ({ ...s, attempted: false }));
+    this.forget(this.state.shots.filter((s) => s.state === "done" || s.state === "removing"));
     this.set({
       open: left.length > 0,
       uploadId: null,
@@ -456,6 +546,7 @@ export class CaptureSession {
     for (const id of ids) {
       this.photos.delete(id);
       this.ready.delete(id);
+      this.removalWrites.delete(id);
     }
     void this.write(() => this.deps.store.deleteShots(ids)).catch(() => {});
   }
@@ -468,7 +559,10 @@ export class CaptureSession {
 
   private saveShot(shot: Shot, bytes: ArrayBuffer | null): Promise<void> {
     const { photoId, seq, name, type, size, thumb } = shot;
-    const saved = { photoId, sessionId: this.id, seq, name, type, size, thumb, bytes };
+    const saved = {
+      photoId, sessionId: this.id, seq, name, type, size, thumb, bytes,
+      removing: shot.state === "removing",
+    };
     return this.write(() => this.deps.store.saveShot(saved, this.savedSession()));
   }
 
@@ -559,8 +653,14 @@ export function captureSession(): CaptureSession {
         apiPost("/api/uploads", itemId ? { itemId } : {}),
         "Could not start the upload.",
       ),
-    putPhoto: (uploadId, shot, bytes) =>
-      putPhoto(uploadId, shot.photoId, bytes, shot.type, () => {}, STALL_MS),
+    putPhoto: (uploadId, shot, bytes, signal) =>
+      putPhoto(uploadId, shot.photoId, bytes, shot.type, () => {}, STALL_MS, signal),
+    removePhoto: async (uploadId, photoId) => {
+      await apiJson(
+        apiDelete(`/api/uploads/${uploadId}/photos/${photoId}`),
+        "Could not remove the photo from the upload.",
+      );
+    },
     completeUpload: async (uploadId) => {
       await apiJson(
         apiPost(`/api/uploads/${uploadId}/complete`),

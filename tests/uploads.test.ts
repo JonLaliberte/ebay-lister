@@ -5,7 +5,8 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { hasTestDb, resetTables, useTestDatabase } from "./helpers/db";
 import { getDb } from "@/lib/server/db";
-import { jobs, photos, uploads } from "@/lib/server/schema";
+import { items, jobs, photos, uploads } from "@/lib/server/schema";
+import { createItem, getItemRow, getPhotoRow, movePhoto, StageError } from "@/lib/server/items";
 import { putOriginal, putVariant, readOriginal, readVariant } from "@/lib/server/photo-store";
 import { withDeadlockRetry } from "@/lib/server/tx";
 import { enqueue } from "@/lib/server/queue";
@@ -14,12 +15,14 @@ import {
   autoCompleteIdleUploads,
   completeUpload,
   createUpload,
+  removeUploadPhoto,
   InvalidUploadPhotoError,
   PhotoClaimedError,
   MAX_PHOTO_BYTES,
   PhotoTooLargeError,
   UploadClosedError,
   UploadNotFoundError,
+  UploadPhotoMovedError,
 } from "@/lib/server/uploads";
 
 // Wraps the real enqueue so most tests are unaffected; individual tests can
@@ -90,6 +93,57 @@ describe.skipIf(!hasTestDb)("uploads", () => {
     expect(rows).toHaveLength(1);
     expect(rows[0].mediaType).toBe("image/heic");
     expect((await readOriginal(PHOTO_A))?.toString()).toBe("complete");
+    expect((await upload(id)).photoCount).toBe(1);
+  });
+
+  it("removes a sent photo once and closes an empty upload without sorting", async () => {
+    const { id } = await createUpload();
+    await addUploadPhoto(id, PHOTO_A, bytes("original"), "image/jpeg");
+    await removeUploadPhoto(id, PHOTO_A);
+    await removeUploadPhoto(id, PHOTO_A);
+    const [removed] = await getDb().select().from(photos).where(eq(photos.id, PHOTO_A));
+    expect(removed.removedAt).toBeInstanceOf(Date);
+    expect((await upload(id)).photoCount).toBe(0);
+    await completeUpload(id);
+    expect((await upload(id)).state).toBe("sorted");
+    await expect(removeUploadPhoto(id, PHOTO_A)).rejects.toBeInstanceOf(UploadClosedError);
+  });
+
+  it("rejects a PUT overtaken by removal before any bytes are stored", async () => {
+    const { id } = await createUpload();
+    vi.mocked(withDeadlockRetry).mockImplementationOnce(async (fn) => {
+      await removeUploadPhoto(id, PHOTO_B);
+      return fn();
+    });
+    await expect(addUploadPhoto(id, PHOTO_B, bytes("late"), "image/jpeg"))
+      .rejects.toThrow("That photo was removed.");
+    expect((await upload(id)).photoCount).toBe(0);
+    expect(await readOriginal(PHOTO_B)).toBeNull();
+  });
+
+  it("refuses to remove a photo from a different batch or a posted listing", async () => {
+    const itemId = await createItem({ uploadId: null, name: "mug", photoIds: [] });
+    const { id } = await createUpload(itemId);
+    const other = await createUpload();
+    await addUploadPhoto(id, PHOTO_A, bytes("original"), "image/jpeg");
+    await expect(removeUploadPhoto(other.id, PHOTO_A)).rejects.toBeInstanceOf(PhotoClaimedError);
+    await getDb().update(items).set({ stage: "posted" }).where(eq(items.id, itemId));
+    await expect(removeUploadPhoto(id, PHOTO_A)).rejects.toBeInstanceOf(StageError);
+    expect((await upload(id)).photoCount).toBe(1);
+  });
+
+  it.each([false, true])("preserves another listing's photo for a listing upload: %s", async (forListing) => {
+    const makeItem = (name: string) => createItem({ uploadId: null, name, photoIds: [] });
+    const target = forListing ? await makeItem("original destination") : null;
+    const other = await makeItem("another listing");
+    const { id } = await createUpload(target);
+    await addUploadPhoto(id, PHOTO_A, bytes("original"), "image/jpeg");
+    await movePhoto(PHOTO_A, other);
+    const before = await getItemRow(other);
+
+    await expect(removeUploadPhoto(id, PHOTO_A)).rejects.toBeInstanceOf(UploadPhotoMovedError);
+    expect(await getPhotoRow(PHOTO_A)).toMatchObject({ itemId: other, removedAt: null });
+    expect(await getItemRow(other)).toEqual(before);
     expect((await upload(id)).photoCount).toBe(1);
   });
 

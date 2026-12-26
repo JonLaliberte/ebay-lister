@@ -8,6 +8,7 @@ const SHOT_LABEL: Record<Shot["state"], string> = {
   sending: "Sending…",
   done: "✓ Sent",
   failed: "Failed",
+  removing: "Removing…",
 };
 
 const plural = (n: number) => `${n} photo${n === 1 ? "" : "s"}`;
@@ -68,23 +69,26 @@ export function CapturePanel({
     agreed.current = false;
     captureSession().finish();
   };
-  const failed = s.shots.filter((x) => x.state === "failed");
-  const waiting = s.shots.filter((x) => x.state === "waiting" || x.state === "sending").length;
-  const unsaved = s.shots.some((x) => x.state !== "done" && !x.saved);
+  const shots = s.shots.filter((x) => x.state !== "removing");
+  const removing = s.shots.length - shots.length;
+  const failed = shots.filter((x) => x.state === "failed");
+  const waiting = shots.filter((x) => x.state === "waiting" || x.state === "sending").length;
+  const unsaved = shots.some((x) => x.state !== "done" && !x.saved);
 
   return (
     <div className="capture">
       {s.open && (
         <div aria-live="polite">
           <strong>
-            {plural(s.shots.length)} in this {itemId ? "session" : "batch"}
-            {waiting ? ` · ${waiting} still to send` : failed.length ? "" : " · all sent"}
+            {plural(shots.length)} in this {itemId ? "session" : "batch"}
+            {waiting ? ` · ${waiting} still to send` : shots.length && !failed.length ? " · all sent" : ""}
             {failed.length ? ` · ${failed.length} failed` : ""}
+            {removing ? ` · removing ${removing}` : ""}
           </strong>
           {s.retrying && (
             <p className="note">
               {s.retrying} It tries again on its own
-              {unsaved
+              {removing ? "." : unsaved
                 ? ". Keep this page open: this phone could not save every photo."
                 : "; photos not sent yet are saved on this phone."}{" "}
               <button type="button" className="btn-ghost" onClick={() => captureSession().wake()}>
@@ -94,9 +98,9 @@ export function CapturePanel({
           )}
         </div>
       )}
-      {s.open && s.shots.length > 0 && (
+      {s.open && shots.length > 0 && (
         <ul className="capture-shots" aria-label="Photos taken">
-          {s.shots.map((x, i) => (
+          {shots.map((x, i) => (
             <li key={x.photoId} className={x.state}>
               {x.thumb ? (
                 // eslint-disable-next-line @next/next/no-img-element
@@ -104,6 +108,18 @@ export function CapturePanel({
               ) : (
                 <span className="thumb-pending">Photo {i + 1}</span>
               )}
+              <button
+                type="button"
+                className="capture-remove"
+                aria-label={`Remove shot ${i + 1}`}
+                disabled={s.completing}
+                onClick={() => {
+                  if (window.confirm(`Remove shot ${i + 1} from this ${itemId ? "session" : "batch"}?`))
+                    captureSession().remove(x.photoId);
+                }}
+              >
+                ×
+              </button>
               {SHOT_LABEL[x.state]}
             </li>
           ))}
@@ -156,6 +172,11 @@ export function CapturePanel({
       {ours && s.error && (
         <p className="note note-error" role="alert">
           {s.error}
+        </p>
+      )}
+      {ours && s.removalError && (
+        <p className="note note-error" role="alert">
+          {s.removalError}
         </p>
       )}
     </div>

@@ -39,7 +39,7 @@ function UploadStatus() {
 function CaptureStatus() {
   const l = useLister();
   const { refresh, flush } = l;
-  const { open, uploadId, itemId, shots, finishing, completing, error } = useCaptureSession();
+  const { open, uploadId, itemId, shots, finishing, completing, error, removalError, retrying } = useCaptureSession();
   const pathname = usePathname();
   useEffect(() => {
     // Attaching photos bumps the listing's revision, so an edit still waiting
@@ -57,11 +57,12 @@ function CaptureStatus() {
   // Deleted while the session was open: its page, and the panel there, are gone.
   const listingGone = itemId !== null && l.loaded && !l.itemById.has(itemId);
   if (!open || (pathname === home && !listingGone)) return null;
-  const waiting = shots.filter((s) => s.state !== "done").length;
+  const kept = shots.filter((s) => s.state !== "removing");
+  const waiting = kept.filter((s) => s.state !== "done").length;
   return (
     <div className="note" role="status" aria-label="Taking photos">
-      {finishing ? "Finishing" : "You have"} an open batch of {shots.length} photo
-      {shots.length === 1 ? "" : "s"}
+      {finishing ? "Finishing" : "You have"} an open batch of {kept.length} photo
+      {kept.length === 1 ? "" : "s"}
       {itemId ? " for a listing" : ""}
       {waiting ? `, ${waiting} not sent yet` : ""}.{" "}
       {listingGone ? (
@@ -75,6 +76,8 @@ function CaptureStatus() {
         </button>
       )}
       {error && <p role="alert">{error}</p>}
+      {removalError && <p role="alert">{removalError}</p>}
+      {kept.length !== shots.length && retrying && <p role="alert">{retrying}</p>}
       <FailedShots />
     </div>
   );
