@@ -1,3 +1,4 @@
+import { labelConditions } from "@/lib/condition-grade";
 import { clientIssues, compareItems, needsEbayConnection } from "@/lib/item-filters";
 import { conditionLabel } from "@/lib/format";
 import { isBusy } from "@/lib/item-stage";
@@ -126,7 +127,7 @@ export function listingPrice(item: ItemView): number | null {
 // chose, else the model's condition tier until one is chosen.
 export function conditionText(item: ItemView): string {
   const chosen = item.listing?.ebay_condition;
-  const label = chosen && item.preparation?.conditions.find((c) => c.value === chosen)?.label;
+  const label = chosen && labelConditions(item.preparation?.conditions ?? []).find((c) => c.value === chosen)?.label;
   return label || conditionLabel(item.listing?.condition);
 }
 

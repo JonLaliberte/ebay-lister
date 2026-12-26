@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   ebayConditionPatch,
   gradeValue,
+  labelConditions,
   needsGrade,
   rewriteGrade,
   showsGrade,
@@ -28,6 +29,18 @@ describe("condition grade", () => {
     expect(needsGrade(TIERED)).toBe(false);
     expect(needsGrade([{ value: "NEW" }])).toBe(false);
     expect(needsGrade([{ value: "PRE_OWNED_EXCELLENT" }, { value: "PRE_OWNED_FAIR" }])).toBe(false);
+  });
+
+  it("calls eBay's 3000 plain Used where it is the only used condition, and keeps every used tier elsewhere", () => {
+    const labels = (cs: { value: string }[]) =>
+      labelConditions(cs.map((c) => ({ ...c, label: `eBay ${c.value}` }))).map((c) => c.label);
+    expect(labels(SINGLE_USED)).toEqual([
+      "eBay NEW",
+      "eBay NEW_OTHER",
+      "Used (3000)",
+      "eBay FOR_PARTS_OR_NOT_WORKING",
+    ]);
+    expect(labels(TIERED)).toEqual(TIERED.map((c) => `eBay ${c.value}`));
   });
 
   it("shows the Grade select only while that used condition is chosen", () => {

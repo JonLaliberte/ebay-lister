@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { labelConditions } from "@/lib/condition-grade";
 import { listingEditable } from "@/lib/item-filters";
 import type { ItemView } from "@/lib/types";
 import { useLister } from "../lister-context";
@@ -13,11 +14,11 @@ export function BulkEdits({ items }: { items: ItemView[] }) {
   const [notice, setNotice] = useState("");
   const editable = items.filter(listingEditable);
   if (!editable.length) return null;
-  const conditions = [
+  const conditions = labelConditions([
     ...new Map(
       editable.flatMap((i) => i.preparation?.conditions ?? []).map((c) => [c.value, c]),
     ).values(),
-  ];
+  ]);
   return (
     <details className="bulk-edits">
       <summary>Edit {editable.length} written</summary>

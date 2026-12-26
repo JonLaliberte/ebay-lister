@@ -8,6 +8,7 @@ import {
   USED_GRADES,
   ebayConditionPatch,
   gradeValue,
+  labelConditions,
   showsGrade,
 } from "@/lib/condition-grade";
 import { isStandardSizeAspect } from "@/lib/ebay/aspects";
@@ -94,7 +95,7 @@ export function ItemDetails({ item, actions }: { item: ItemView; actions: ItemAc
     allowedValues(prep?.aspects?.find((a) => a.name === name), prep?.aspects);
   const brandValues = aspectValues("Brand");
   const sizeValues = aspectValues("Size");
-  const conditions = prep?.conditions ?? [];
+  const conditions = labelConditions(prep?.conditions ?? []);
   const grade = prep ? showsGrade(l.ebay_condition, conditions) : false;
   const names = [
     ...new Set([
@@ -141,17 +142,21 @@ export function ItemDetails({ item, actions }: { item: ItemView; actions: ItemAc
               </select>
             )}
             {grade && (
-              <select
-                className="grade-select"
-                aria-label="Grade"
+              <label
+                className="grade-field"
                 title="eBay has one used condition here; the grade tells the AI and the price check how worn it is."
-                value={gradeValue(l.condition)}
-                onChange={(e) => onEdit(item.id, { condition: e.target.value })}
               >
-                {USED_GRADES.map((g) => (
-                  <option key={g.value} value={g.value}>{g.label}</option>
-                ))}
-              </select>
+                <span className="k">Grade</span>
+                <select
+                  aria-label="Grade"
+                  value={gradeValue(l.condition)}
+                  onChange={(e) => onEdit(item.id, { condition: e.target.value })}
+                >
+                  {USED_GRADES.map((g) => (
+                    <option key={g.value} value={g.value}>{g.label}</option>
+                  ))}
+                </select>
+              </label>
             )}
           </div>
           {prep && <span className="help">eBay&rsquo;s conditions for {prep.categoryName}</span>}

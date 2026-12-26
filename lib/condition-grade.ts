@@ -40,6 +40,15 @@ export function needsGrade(conditions: { value: string }[]): boolean {
   return conditions.filter((c) => isUsedEbayCondition(c.value)).length === 1;
 }
 
+// eBay's conditions as the app shows them. eBay's 3000 is named USED_EXCELLENT
+// but is plain "Used" where it is the only used option, so it isn't shown as a
+// grade there (the Grade select has the grade). Applied when shown, not when
+// prepared, so listings prepared earlier get it too.
+export function labelConditions<T extends { value: string; label: string }>(conditions: T[]): T[] {
+  if (!needsGrade(conditions)) return conditions;
+  return conditions.map((c) => (c.value === "USED_EXCELLENT" ? { ...c, label: "Used (3000)" } : c));
+}
+
 // The generic grade each eBay condition means where the category has used
 // tiers. "USED_EXCELLENT" (eBay's 3000) is "Used - Excellent" there, and
 // the plain "Used" where it is the only used option.
