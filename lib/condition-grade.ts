@@ -96,9 +96,11 @@ export function ebayConditionPatch(
   listing: Pick<ListingResult, "condition">,
   conditions: { value: string }[],
 ): Pick<ListingResult, "condition" | "ebay_condition"> {
+  const apparelGood = value === "USED_EXCELLENT" &&
+    conditions.some((c) => c.value === "PRE_OWNED_EXCELLENT" || c.value === "PRE_OWNED_FAIR");
   return {
     ebay_condition: value,
-    condition: gradeForEbayCondition(value, listing.condition, needsGrade(conditions)),
+    condition: apparelGood ? "GOOD" : gradeForEbayCondition(value, listing.condition, needsGrade(conditions)),
   };
 }
 

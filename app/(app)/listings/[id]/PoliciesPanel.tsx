@@ -119,7 +119,7 @@ export function PoliciesPanel({
                 onChange={(e) => onGroupEdit(item.id, { shipping: { ...item.shipping, [key]: e.target.value } })}
               >
                 <option value="">Select…</option>
-                {!options && shipping[key] && <option value={shipping[key]}>{shipping[key]} (saved)</option>}
+                {shipping[key] && !options?.[kind].some((o) => o.id === shipping[key]) && <option value={shipping[key]}>{shipping[key]} (saved)</option>}
                 {options?.[kind].map((o) => (
                   <option key={o.id} value={o.id}>{o.name}</option>
                 ))}

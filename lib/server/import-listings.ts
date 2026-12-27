@@ -1,3 +1,8 @@
+import {
+  importedFields,
+  tradingFields,
+  type TradingFields,
+} from "./import-fields";
 import mysql from "mysql2/promise";
 import sharp from "sharp";
 import { randomUUID } from "node:crypto";
@@ -18,6 +23,7 @@ import { putOriginal, putVariant } from "./photo-store";
 
 type Job = typeof ebayImports.$inferSelect;
 type Snapshot = {
+  trading: TradingFields;
   listing: ListingResult;
   urls: string[];
   photoIds: string[];
@@ -167,6 +173,8 @@ async function reserve(api: ImportProvider, id: string) {
     .select()
     .from(ebayImports)
     .where(eq(ebayImports.listingId, id));
+  // A confirmed migration already has a validated snapshot and local photos.
+  if (job?.step === "converted" && job.offerId) return;
   // Never accept a browser-provided item number as proof of ownership.
   const active = await api.active(
     (key, sku) => key === id && (personal(sku) || renamed(job, id, sku)),
@@ -187,9 +195,7 @@ async function reserve(api: ImportProvider, id: string) {
   }
   const { reason, listing, urls } = inspect(item);
   const converted =
-    job &&
-    (job.step === "converted" ||
-      (job.step === "migrating" && (await api.offer(job.sku, id))));
+    job && job.step === "migrating" && (await api.offer(job.sku, id));
   if (!listing || !urls.length || (reason && !converted))
     throw new ImportError(reason);
   if (job) {
@@ -198,6 +204,7 @@ async function reserve(api: ImportProvider, id: string) {
       JSON.stringify(urls) === JSON.stringify(old.urls) && old.mediaTypes;
     const fresh: Snapshot = {
       ...old,
+      trading: converted && old.trading ? old.trading : tradingFields(item),
       listing,
       urls,
       photoIds: urls.map((_, i) => old.photoIds[i] ?? randomUUID()),
@@ -213,6 +220,7 @@ async function reserve(api: ImportProvider, id: string) {
     return;
   }
   const snapshot: Snapshot = {
+    trading: tradingFields(item),
     listing,
     urls,
     photoIds: urls.map(() => randomUUID()),
@@ -347,6 +355,32 @@ async function runImport(api: ImportProvider, id: string) {
         await save({ step: "converted", offerId });
       } else if (step === "converted" && job.offerId) {
         if (await known(id)) throw new ImportError("Already in the app.");
+        const fields = await importedFields(
+          api,
+          id,
+          sku,
+          job.offerId,
+          listing,
+          snapshot.trading,
+        ).catch((error: unknown) => {
+          // Enrichment must never strand an already migrated listing.
+          console.warn(
+            "[import] Using saved snapshot",
+            id,
+            error instanceof Error ? error.name : "unknown",
+          );
+          return {
+            listing,
+            preparation: undefined,
+            shipping: undefined,
+            warnings: [
+              "Could not load all converted details. Compare this listing with eBay before editing.",
+            ],
+          };
+        });
+        const warnings = fields.warnings.map(
+          (message) => "Import needs attention. " + message,
+        );
         const now = new Date();
         const dates = { createdAt: now, updatedAt: now };
         await tx.insert(uploads).values({
@@ -373,7 +407,10 @@ async function runImport(api: ImportProvider, id: string) {
           uploadId: itemId,
           sku,
           name: listing.title,
-          listing: JSON.stringify(listing),
+          listing: JSON.stringify(fields.listing),
+          preparation: JSON.stringify(fields.preparation),
+          shipping: JSON.stringify(fields.shipping),
+          postWarnings: warnings.length ? JSON.stringify(warnings) : null,
           stage: "posted",
           postedAt: now,
           ebayListingId: id,
@@ -383,7 +420,7 @@ async function runImport(api: ImportProvider, id: string) {
           ...dates,
         });
         await save({ step: "done", snapshot: "{}" });
-        return { sku, itemId };
+        return { sku, itemId, warnings };
       } else throw new ImportError("Unknown import step.");
     });
     if (result instanceof ConversionRefused) throw result;

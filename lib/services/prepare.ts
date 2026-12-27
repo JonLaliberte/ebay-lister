@@ -1,3 +1,4 @@
+import { categoryConditions } from "@/lib/ebay/category-conditions";
 import { applyListingDefaults } from "@/lib/listing-defaults";
 import { expectedDepartment } from "@/lib/category-selection";
 import { pickLeafCategory } from "@/lib/ebay/category-pick";
@@ -77,21 +78,7 @@ export async function prepareListing(body: any) {
           enforceCardinality(aspects, meta);
           sanitizeNumericAspects(aspects, meta);
           snapStandardSizes(aspects, meta);
-          const conditions = [...ids]
-            .filter((id) => CONDITION_ID_ENUM[id])
-            .map((id) => ({
-              value: CONDITION_ID_ENUM[id],
-              label:
-                id === 2990
-                  ? "Pre-owned Excellent (2990)"
-                  : `${CONDITION_ID_ENUM[id].replace(/_/g, " ")} (${id})`,
-            }));
-          if (ids.has(2990) || ids.has(3010)) {
-            const c = conditions.find(
-              (c) => c.value === CONDITION_ID_ENUM[3000],
-            );
-            if (c) c.label = "Pre-owned Good (3000)";
-          }
+          const conditions = categoryConditions(ids);
           listing.category_id = id;
           listing.item_specifics = Object.fromEntries(
             Object.entries(aspects).map(([k, v]) => [k, v.join(" | ")]),

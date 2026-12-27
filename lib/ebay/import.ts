@@ -4,7 +4,17 @@ import { z } from "zod";
 import { boundedFetch } from "@/lib/network";
 import { listingSchema } from "@/lib/validation";
 import { EBAY_INV_BASE, EBAY_MARKETPLACE_ID } from "./config";
-import { ebayRequest, errorIds } from "./publish";
+import {
+  acceptedConditionIds,
+  categoryAspects,
+  type AspectMeta,
+} from "./taxonomy";
+import {
+  CONDITION_ID_ENUM,
+  liveRecord,
+  ebayRequest,
+  errorIds,
+} from "./publish";
 
 export class ImportError extends Error {}
 export class ConversionRefused extends ImportError {}
@@ -75,8 +85,23 @@ const detail = z.object({
   Title: z.string(),
   SellingStatus: z.object({
     ListingStatus: z.string(),
+    QuantitySold: z.string().optional(),
     CurrentPrice: z.string().optional(),
   }),
+  Quantity: z.string().optional(),
+  BestOfferDetails: z
+    .object({ BestOfferEnabled: z.string().optional() })
+    .optional(),
+  ShippingPackageDetails: z
+    .object({
+      MeasurementUnit: z.string().optional(),
+      WeightMajor: z.string().optional(),
+      WeightMinor: z.string().optional(),
+      PackageLength: z.string().optional(),
+      PackageWidth: z.string().optional(),
+      PackageDepth: z.string().optional(),
+    })
+    .optional(),
   ListingType: z.string().optional(),
   ListingDuration: z.string().optional(),
   Site: z.string().optional(),
@@ -101,6 +126,7 @@ const detail = z.object({
     .optional(),
   PictureDetails: z.object({ PictureURL: strings.optional() }).optional(),
   Description: z.string().optional(),
+  ConditionID: z.string().optional(),
   ConditionDisplayName: z.string().optional(),
   ConditionDescription: z.string().optional(),
   PrimaryCategory: z
@@ -152,7 +178,7 @@ export function inspect(i: Detail) {
     suggested_price: Number(i.SellingStatus.CurrentPrice),
     category_id: i.PrimaryCategory?.CategoryID,
     category: i.PrimaryCategory?.CategoryName,
-    ebay_condition: i.ConditionDisplayName,
+    ebay_condition: CONDITION_ID_ENUM[Number(i.ConditionID)],
     condition_notes: i.ConditionDescription,
     item_specifics: Object.fromEntries(
       (i.ItemSpecifics?.NameValueList ?? []).map((s) => [
@@ -187,6 +213,11 @@ export interface ImportProvider {
   photo(url: string): Promise<Buffer>;
   offer(sku: string, id: string): Promise<string | null>;
   revise(id: string, sku: string): Promise<void>;
+  converted(
+    sku: string,
+    offerId: string,
+  ): Promise<{ inventory: unknown; offer: unknown }>;
+  category(id: string): Promise<{ aspects: AspectMeta[]; ids: Set<number> }>;
   migrate(id: string, sku: string): Promise<string>;
 }
 const parser = new XMLParser({
@@ -341,6 +372,20 @@ export function ebayImport(token: string): ImportProvider {
       );
       if (result.ItemID !== id)
         throw new ImportError("Could not confirm the SKU change.");
+    },
+    async converted(sku, offerId) {
+      const [inventory, offer] = await Promise.all([
+        liveRecord(token, "inventory_item", sku),
+        liveRecord(token, "offer", offerId),
+      ]);
+      return { inventory, offer };
+    },
+    async category(id) {
+      const [aspects, ids] = await Promise.all([
+        categoryAspects(id),
+        acceptedConditionIds(id, token),
+      ]);
+      return { aspects, ids };
     },
     async migrate(id, sku) {
       const r = await ebayRequest(

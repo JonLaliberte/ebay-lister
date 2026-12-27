@@ -11,6 +11,8 @@ export interface ListingResult {
   category_hint?: string;
   category_id?: string;
   ebay_condition?: string;
+  // Read-only snapshot. Never send these quantities or terms back during edits.
+  importedOffer?: { marketplaceId: string; quantity?: number; bestOfferEnabled?: boolean };
   evidence?: Record<string, number[]>;
   // Stable provenance for each fact; indices alone depend on a mutable selection.
   evidencePhotoIds?: Record<string, string[]>;

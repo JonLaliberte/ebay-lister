@@ -71,6 +71,8 @@ export function statusDetail(item: ItemView, issues?: string[]): string | null {
         : "Add photos to this listing.";
     case "write_error":
       return item.error || "Writing failed.";
+    case "posted":
+      return item.postWarnings?.find((w) => w.startsWith("Import needs attention.")) ?? null;
     case "post_error":
       return item.postError || "Posting failed.";
     case "ready":

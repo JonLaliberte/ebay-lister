@@ -1,3 +1,7 @@
+import { importedFields, tradingFields } from "@/lib/server/import-fields";
+import { conditionText } from "@/lib/listing-status";
+import { verifyReview } from "@/lib/review";
+import { toItemView } from "@/lib/server/views";
 import sharp from "sharp";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -72,6 +76,8 @@ it("sends the documented GetItem XML and reads the seller's SKU, price and speci
     <AutoPay>true</AutoPay><Currency>USD</Currency><ItemID>123456789012</ItemID>
     <ListingDuration>GTC</ListingDuration><ListingType>FixedPriceItem</ListingType>
     <SellingStatus><CurrentPrice currencyID="USD">425.00</CurrentPrice><ListingStatus>Active</ListingStatus></SellingStatus>
+    <ConditionID>1000</ConditionID><ConditionDisplayName>New</ConditionDisplayName>
+    <ShippingPackageDetails><WeightMajor unit="lbs">1</WeightMajor><WeightMinor unit="oz">2</WeightMinor></ShippingPackageDetails>
     <Site>US</Site><Title>Laptop &amp; charger</Title><SKU> PeRsOnAl </SKU>
     <PictureDetails><PictureURL>https://i.ebayimg.com/example.jpg</PictureURL></PictureDetails>
     <ItemSpecifics><NameValueList><Name>Brand</Name><Value>Apple</Value></NameValueList></ItemSpecifics>
@@ -103,6 +109,8 @@ it("sends the documented GetItem XML and reads the seller's SKU, price and speci
       Currency: "USD",
       SellingStatus: { CurrentPrice: "425.00", ListingStatus: "Active" },
     });
+    expect(inspect(item).listing?.ebay_condition).toBe("NEW");
+    expect(tradingFields(item).weightOz).toBe(18);
     expect(inspect(item).listing?.item_specifics).toEqual({ Brand: "Apple" });
   } finally {
     vi.unstubAllGlobals();
@@ -182,6 +190,92 @@ it("preserves Trading and Inventory refusal text in errors and logs", async () =
     log.mockRestore();
   }
 });
+describe("converted listing fields", () => {
+  beforeEach(() => {
+    vi.stubEnv("SESSION_SECRET", "import-test-signing-secret");
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+  it.each([
+    ["NEW", [1000, 3000], "NEW_WITH_TAGS"],
+    ["USED_EXCELLENT", [1000, 3000], "GOOD"],
+    ["USED_EXCELLENT", [2990, 3000, 3010], "GOOD"],
+    ["USED_EXCELLENT", [3000, 4000, 5000], "EXCELLENT"],
+    ["USED_VERY_GOOD", [3000, 4000, 5000], "VERY_GOOD"],
+  ])("maps %s in category %j", async (condition, ids, grade) => {
+    const {
+      api,
+      listings: [one],
+    } = fakeImport();
+    const sku = "Personal-0042";
+    const id = one.ItemID;
+    await api.migrate(id, sku);
+    const { offer } = await api.converted(sku, id);
+    api.converted = async () => ({
+      offer: {
+        ...(offer as object),
+        availableQuantity: 2,
+        listingPolicies: { bestOfferTerms: { bestOfferEnabled: true } },
+      },
+      inventory: {
+        sku,
+        condition,
+        product: {
+          aspects: {
+            Brand: ["Test"],
+            Type: ["Adapter"],
+            Features: ["Small", "Portable"],
+            Color: ["White"],
+            Size: ["M"],
+            Material: ["Metal"],
+          },
+        },
+        packageWeightAndSize: {
+          weight: { unit: "POUND", value: 1.5 },
+          dimensions: { unit: "INCH", length: 6, width: 4, height: 2 },
+        },
+      },
+    });
+    api.category = async () => ({ aspects: [], ids: new Set(ids as number[]) });
+    const { listing, preparation, shipping } = await importedFields(
+      api,
+      id,
+      sku,
+      id,
+      inspect(one).listing!,
+      tradingFields(one),
+    );
+    expect(listing).toMatchObject({
+      ebay_condition: condition,
+      condition: grade,
+      brand: "Test",
+      item_type: "Adapter",
+      size: "M",
+      material: "Metal",
+      color: ["White"],
+      item_specifics: { Features: "Small | Portable" },
+      importedOffer: {
+        marketplaceId: "EBAY_US",
+        quantity: 2,
+        bestOfferEnabled: true,
+      },
+    });
+    expect(shipping).toEqual({
+      fulfillmentPolicyId: "3",
+      paymentPolicyId: "1",
+      returnPolicyId: "2",
+      locationKey: "import-location",
+      weightOz: 24,
+      lengthIn: 6,
+      widthIn: 4,
+      heightIn: 2,
+    });
+    expect(
+      verifyReview("625", preparation.expiresAt, preparation.signature),
+    ).toBe(true);
+  });
+});
 describe.skipIf(!hasTestDb)("Personal imports", () => {
   useTestDatabase();
   let dir: string;
@@ -189,6 +283,7 @@ describe.skipIf(!hasTestDb)("Personal imports", () => {
     await resetTables();
     dir = await mkdtemp(join(tmpdir(), "lister-import-"));
     vi.stubEnv("DATA_DIR", dir);
+    vi.stubEnv("SESSION_SECRET", "import-test-signing-secret");
   });
   afterEach(async () => {
     vi.unstubAllEnvs();
@@ -266,6 +361,75 @@ describe.skipIf(!hasTestDb)("Personal imports", () => {
       "image/png",
     );
     await expect(discardImport(one.ItemID, row.id)).rejects.toThrow(/changed/);
+  });
+  it("finishes from the validated snapshot and warns on a mismatched converted read", async () => {
+    const {
+      api,
+      listings: [one],
+    } = fakeImport();
+    const migrate = vi.spyOn(api, "migrate");
+    vi.spyOn(api, "converted").mockResolvedValueOnce({
+      inventory: { sku: "OTHER" },
+      offer: {},
+    });
+    await importOne(api, one.ItemID);
+    expect(migrate).toHaveBeenCalledTimes(1);
+    const [row] = await getDb().select().from(items);
+    const item = toItemView(row, []);
+    expect(conditionText(item)).toBe("Used (3000)");
+    expect(item.listing).toMatchObject({
+      condition: "GOOD",
+      ebay_condition: "USED_EXCELLENT",
+      importedOffer: { quantity: 1, bestOfferEnabled: false },
+    });
+    expect(item.preparation?.categoryName).toBe("Lighting");
+    expect(item.postWarnings?.join(" ")).toContain("Could not verify");
+    expect((await getDb().select().from(ebayImports))[0].step).toBe("done");
+  });
+  it("keeps valid fields and completes with warnings when metadata and editor limits fail", async () => {
+    const {
+      api,
+      listings: [one],
+    } = fakeImport();
+    const converted = api.converted;
+    api.category = async () => ({ ids: new Set(), aspects: [] });
+    api.converted = async (sku, id) => {
+      const { offer } = await converted(sku, id);
+      return {
+        offer,
+        inventory: {
+          sku,
+          condition: "USED_EXCELLENT",
+          product: {
+            brand: "Fixture",
+            aspects: { Color: Array(11).fill("White") },
+          },
+          packageWeightAndSize: {
+            weight: { unit: "POUND", value: 200 },
+            dimensions: { unit: "INCH", length: 210, width: 3, height: 4 },
+          },
+        },
+      };
+    };
+    await importOne(api, one.ItemID);
+    const [row] = await getDb().select().from(items);
+    const item = toItemView(row, []);
+    expect(item.stage).toBe("posted");
+    expect(item.listing).toMatchObject({
+      brand: "Fixture",
+      condition: "GOOD",
+      ebay_condition: "USED_EXCELLENT",
+    });
+    expect(item.listing?.color).toBeUndefined();
+    expect(item.shipping).toEqual({
+      paymentPolicyId: "1",
+      returnPolicyId: "2",
+      fulfillmentPolicyId: "3",
+      locationKey: "import-location",
+    });
+    expect(item.preparation?.conditions).toHaveLength(1);
+    expect(item.postWarnings).toHaveLength(3);
+    expect((await getDb().select().from(ebayImports))[0].step).toBe("done");
   });
   it("reports concurrent imports and lets a stranded checkpoint be discarded locally", async () => {
     const {

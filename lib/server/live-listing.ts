@@ -175,13 +175,19 @@ export async function planLiveUpdate(
   const shipping = request.shipping;
   if (shipping) {
     const prev = item.shipping ?? {};
-    for (const [key, label] of [
+    const policies = [
       ["fulfillmentPolicyId", "Shipping policy"],
       ["paymentPolicyId", "Payment policy"],
       ["returnPolicyId", "Return policy"],
-    ] as const)
-      if (prev[key] !== shipping[key])
-        change("offer", (sale.listingPolicies ??= {}), key, shipping[key], label);
+    ] as const;
+    // Converted offers can omit IDs saved from Trading. When editing this
+    // group, preview every missing member and preserve fresh remote values.
+    if (policies.some(([key]) => prev[key] !== shipping[key])) {
+      const current = (sale.listingPolicies ??= {});
+      for (const [key, label] of policies)
+        if (prev[key] !== shipping[key] || !current[key])
+          change("offer", current, key, shipping[key], label);
+    }
     if (shipping.locationKey !== prev.locationKey)
       change("offer", sale, "merchantLocationKey", shipping.locationKey, "Shipping origin");
     if (shipping.weightOz !== prev.weightOz) {
@@ -199,9 +205,11 @@ export async function planLiveUpdate(
           "Weight (oz)",
         );
     }
-    for (const key of ["length", "width", "height"] as const) {
+    const dimensions = ["length", "width", "height"] as const;
+    const resizing = dimensions.some((k) => shipping[`${k}In`] !== prev[`${k}In`]);
+    for (const key of dimensions) {
       const field = `${key}In` as const;
-      if (shipping[field] === prev[field]) continue;
+      if (!resizing || (shipping[field] === prev[field] && stock.packageWeightAndSize?.dimensions?.[key] != null)) continue;
       const pkg = (stock.packageWeightAndSize ??= { packageType: SAFE_PACKAGE_TYPE });
       if (pkg.dimensions && pkg.dimensions.unit !== "INCH")
         throw new LiveListingError("Check the package dimensions on eBay.");

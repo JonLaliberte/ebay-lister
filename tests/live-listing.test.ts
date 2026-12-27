@@ -121,3 +121,22 @@ it("explains a partial success and only retries the missing offer change", async
   expect(writes()).toHaveLength(1);
   expect(offer().listingDescription).toBe("<p>Warm &amp; soft</p>");
 });
+
+it("previews and restores missing policy IDs and dimensions without clobbering fresh fields", async () => {
+  item.shipping = { ...sampleShipping, lengthIn: 9, widthIn: 4, heightIn: 2 };
+  offer().listingPolicies = { bestOfferTerms: { bestOfferEnabled: true }, returnPolicyId: "fresh" };
+  const request = liveRequest.parse({
+    liveVersion: "a".repeat(64), listing,
+    shipping: { ...item.shipping, lengthIn: 12, paymentPolicyId: "new" },
+  });
+  const { confirmation, changes } = await planLiveUpdate(item, offerId, request, provider, "fake-token");
+  expect(changes.map(c => c.field)).toEqual(["Shipping policy", "Payment policy", "length (in)", "width (in)", "height (in)"]);
+  await planLiveUpdate(item, offerId, { ...request, confirm: confirmation }, provider, "fake-token");
+  expect(offer().listingPolicies).toEqual({
+    bestOfferTerms: { bestOfferEnabled: true }, returnPolicyId: "fresh",
+    fulfillmentPolicyId: sampleShipping.fulfillmentPolicyId, paymentPolicyId: "new",
+  });
+  expect(inventory().packageWeightAndSize).toMatchObject({
+    dimensions: { unit: "INCH", length: 12, width: 4, height: 2 },
+  });
+});

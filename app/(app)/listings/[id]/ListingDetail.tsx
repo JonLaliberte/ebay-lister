@@ -593,6 +593,14 @@ export function ListingDetail({ id, soldComps, ebayMarketplaceId }: { id: string
                   ? "Last change not saved"
                   : item.stage === "posted" ? "Live on eBay" : "All changes saved"}
             </span>
+            {item.listing?.importedOffer && (
+              <span className="muted">
+                At import · {item.listing.importedOffer.marketplaceId}
+                {item.listing.importedOffer.quantity !== undefined && ` · Qty ${item.listing.importedOffer.quantity}`}
+                {item.listing.importedOffer.bestOfferEnabled !== undefined &&
+                  ` · Best Offer ${item.listing.importedOffer.bestOfferEnabled ? "on" : "off"}`}
+              </span>
+            )}
             {l.saving && (
               <button type="button" className="btn-ghost" onClick={() => void l.flush(item.id)}>
                 Save now

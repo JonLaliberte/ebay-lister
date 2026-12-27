@@ -62,6 +62,11 @@ describe("condition grade", () => {
     });
   });
 
+  it("uses Good for apparel 3000 when reselecting it in the editor", () => {
+    const choices = ["PRE_OWNED_EXCELLENT", "USED_EXCELLENT", "PRE_OWNED_FAIR"].map(value => ({ value }));
+    expect(ebayConditionPatch("USED_EXCELLENT", { condition: "EXCELLENT" }, choices).condition).toBe("GOOD");
+  });
+
   it("derives a grade that matches eBay's condition elsewhere", () => {
     const grade = (value: string) => ebayConditionPatch(value, { condition: "GOOD" }, TIERED).condition;
     expect(grade("USED_EXCELLENT")).toBe("EXCELLENT");

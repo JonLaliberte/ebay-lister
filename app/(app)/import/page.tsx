@@ -75,11 +75,18 @@ export default function ImportPage() {
             " · " +
             row.title,
         );
-        const { sku } = await apiJson<{ sku: string }>(
+        const { sku, warnings } = await apiJson<{
+          sku: string;
+          warnings?: string[];
+        }>(
           apiPost(endpoint, { listingId: row.id, confirm: true }),
           "Could not confirm import.",
         );
         setFinished((prev) => [...prev, row.title + " · " + sku]);
+        if (warnings?.length) {
+          setError(warnings.join(" "));
+          break;
+        }
       }
     } catch (e) {
       setError(

@@ -17,6 +17,12 @@ export function fakeImport(
       index
     ],
     Site: "US",
+    PrimaryCategory: { CategoryID: "625", CategoryName: "Lighting" },
+    ConditionID: "3000",
+    ConditionDisplayName: "Used",
+    Quantity: "1",
+    BestOfferDetails: { BestOfferEnabled: "false" },
+    ShippingPackageDetails: { WeightMajor: "1", WeightMinor: "0" },
     ListingType: index === 1 ? "Chinese" : "FixedPriceItem",
     ListingDuration: "GTC",
     Location: "Boston",
@@ -60,6 +66,15 @@ export function fakeImport(
     async revise(id, sku) {
       find(id).SKU = sku;
     },
+    async category() {
+      return { ids: new Set([1000, 1500, 3000, 7000]), aspects: [] };
+    },
+    async converted(sku, offerId) {
+      return {
+        inventory: records.get("inventory_item/" + sku),
+        offer: records.get("offer/" + offerId),
+      };
+    },
     async migrate(id, sku) {
       const item = find(id);
       records.set("inventory_item/" + sku, {
@@ -69,6 +84,7 @@ export function fakeImport(
       records.set("offer/" + id, {
         sku,
         offerId: id,
+        merchantLocationKey: "import-location",
         marketplaceId: "EBAY_US",
         format: "FIXED_PRICE",
         status: "PUBLISHED",
