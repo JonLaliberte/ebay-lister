@@ -82,7 +82,9 @@ const saleSchema = z.object({
   format: z.literal("FIXED_PRICE"),
   listing: z.object({
     listingId: z.string(),
-    listingStatus: z.literal("ACTIVE").optional(),
+    // A published GTC listing can stay on the active list at zero quantity.
+    // Keep the live-edit guard separate from this read-only import check.
+    listingStatus: z.enum(["ACTIVE", "OUT_OF_STOCK"]).optional(),
   }),
   categoryId: z.string().optional(),
   merchantLocationKey: z.string(),
@@ -242,9 +244,11 @@ export async function importedFields(
   listing.importedOffer = {
     marketplaceId: offer.marketplaceId ?? EBAY_MARKETPLACE_ID,
     quantity:
-      offer.availableQuantity ??
-      inventory.availability?.shipToLocationAvailability?.quantity ??
-      trading.quantity,
+      offer.listing?.listingStatus === "OUT_OF_STOCK"
+        ? 0
+        : (offer.availableQuantity ??
+          inventory.availability?.shipToLocationAvailability?.quantity ??
+          trading.quantity),
     bestOfferEnabled:
       policy?.bestOfferTerms?.bestOfferEnabled ?? trading.bestOfferEnabled,
   };

@@ -362,6 +362,45 @@ describe.skipIf(!hasTestDb)("Personal imports", () => {
     );
     await expect(discardImport(one.ItemID, row.id)).rejects.toThrow(/changed/);
   });
+  it("saves a published out-of-stock offer with its converted location and Trading policies", async () => {
+    const {
+      api,
+      listings: [one],
+    } = fakeImport();
+    one.SellingStatus.QuantitySold = "1";
+    const read = api.converted;
+    api.converted = async (sku, id) => {
+      const { offer } = await read(sku, id);
+      return {
+        inventory: {
+          sku,
+          condition: "NEW_OTHER",
+          availability: { shipToLocationAvailability: { quantity: 0 } },
+        },
+        offer: {
+          ...(offer as object),
+          listing: { listingId: one.ItemID, listingStatus: "OUT_OF_STOCK" },
+          listingPolicies: { bestOfferTerms: { bestOfferEnabled: true } },
+        },
+      };
+    };
+    await importOne(api, one.ItemID);
+    const [row] = await getDb().select().from(items);
+    const item = toItemView(row, []);
+    expect(item.postWarnings).toBeUndefined();
+    expect(item.shipping).toEqual({
+      paymentPolicyId: "1",
+      returnPolicyId: "2",
+      fulfillmentPolicyId: "3",
+      locationKey: "import-location",
+      weightOz: 16,
+    });
+    expect(item.listing).toMatchObject({
+      ebay_condition: "NEW_OTHER",
+      importedOffer: { quantity: 0, bestOfferEnabled: true },
+    });
+    expect((await getDb().select().from(ebayImports))[0].step).toBe("done");
+  });
   it("finishes from the validated snapshot and warns on a mismatched converted read", async () => {
     const {
       api,
