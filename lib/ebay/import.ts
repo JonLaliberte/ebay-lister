@@ -199,6 +199,7 @@ function safePhoto(url: string) {
   }
 }
 type ActiveListing = {
+  watchers?: number;
   id: string;
   sku: string;
   title?: string;
@@ -283,6 +284,9 @@ export function ebayImport(token: string): ImportProvider {
             result.push({
               id: entry.ItemID,
               sku: entry.SKU,
+              // GetMyeBaySelling omits WatchCount when nobody watches the item.
+              watchers: entry.WatchCount == null ? 0 :
+                /^\d+$/.test(entry.WatchCount) ? Number(entry.WatchCount) : undefined,
               title: typeof entry.Title === "string" ? entry.Title : undefined,
               price:
                 typeof entry.SellingStatus?.CurrentPrice === "string"

@@ -10,6 +10,7 @@ import type { ItemView } from "@/lib/types";
 import { ItemDetails } from "./ItemDetails";
 import { PoliciesPanel } from "./PoliciesPanel";
 import { PricePanel } from "./PricePanel";
+import { ListingCounts, ReconnectForViews, useEngagement } from "../Engagement";
 
 interface ListingEditorProps {
   item: ItemView;
@@ -33,7 +34,8 @@ interface Preview {
 // Live edits stay in this tab until confirmed. Keep the live version from the
 // first edit so a background poll cannot silently rebase over another tab.
 function LiveEditor(props: ListingEditorProps) {
-  const { refresh } = useLister();
+  const { refresh, ebayConnected } = useLister();
+  const engagement = useEngagement(ebayConnected, [props.item]);
   const [draft, setDraft] = useState<ItemView>();
   const [preview, setPreview] = useState<Preview>();
   const [busy, setBusy] = useState(false);
@@ -77,6 +79,8 @@ function LiveEditor(props: ListingEditorProps) {
     <>
       <section className="card" aria-label="Live listing changes">
         <h2 className="card-title">Live listing</h2>
+        <ListingCounts item={item} data={engagement} />
+        {engagement?.reconnect && <ReconnectForViews />}
         <p className="help">Edits stay on this page until you confirm. Leaving discards them.</p>
         {preview && <ul style={{ overflowWrap: "anywhere", whiteSpace: "pre-wrap" }}>
           {preview.changes.map(({ field, from, to }, i) => (

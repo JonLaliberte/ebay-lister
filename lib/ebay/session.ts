@@ -15,6 +15,7 @@ export const EBAY_STATE_COOKIE = "ebay_oauth_state";
 const ROW_ID = 1;
 
 export interface Connection {
+  analytics?: boolean; // absent on connections saved before we requested views
   refreshToken: string;
   refreshExpiresAt: number; // epoch ms
 }
@@ -78,7 +79,7 @@ async function openConnection(
 // Build a Connection from a fresh token-exchange response.
 export function connectionFromToken(refreshToken: string, refreshExpiresIn?: number): Connection {
   const ttl = (refreshExpiresIn ?? 47304000) * 1000; // default ~18 months
-  return { refreshToken, refreshExpiresAt: Date.now() + ttl };
+  return { refreshToken, refreshExpiresAt: Date.now() + ttl, analytics: true };
 }
 
 // Access tokens live ~2h. Minting one per call means an extra eBay round-trip
@@ -117,6 +118,10 @@ export async function clearConnection(): Promise<void> {
 export async function getAccessToken(): Promise<string | null> {
   const conn = await loadConnection();
   if (!conn) return null;
+  return tokenForConnection(conn);
+}
+
+export async function tokenForConnection(conn: Connection): Promise<string> {
   const cached = tokenCache.get(conn.refreshToken);
   if (cached && cached.expiresAt > Date.now()) return cached.token;
   const token = await refreshAccessToken(conn.refreshToken);

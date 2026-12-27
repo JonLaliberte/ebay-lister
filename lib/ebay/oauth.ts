@@ -114,6 +114,6 @@ export function refreshAccessToken(
   return postToken(creds, {
     grant_type: "refresh_token",
     refresh_token: refreshToken,
-    scope: EBAY_SCOPES,
+    // Omit scope to renew exactly the original grant, including pre-Analytics logins.
   });
 }

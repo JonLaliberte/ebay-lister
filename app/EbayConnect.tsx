@@ -86,6 +86,7 @@ export function EbayConnect() {
       const data = (await r.json()) as { ok: boolean; error?: string };
       if (!data.ok) throw new Error(data.error || "Couldn't connect.");
       setPasteValue("");
+      setAuthorizeUrl("");
       clearAccountOptions();
       window.dispatchEvent(new Event("ebay-connection-changed"));
       await refresh();
@@ -102,11 +103,14 @@ export function EbayConnect() {
   if (!status?.configured) return null;
 
   return (
-    <div className={`ebay-bar${status.connected ? " connected" : ""}`}>
+    <div id="ebay-connection" className={`ebay-bar${status.connected ? " connected" : ""}`}>
       <span className="ebay-dot" aria-hidden="true" />
-      {status.connected ? (
+      {status.connected && !authorizeUrl ? (
         <>
           <span className="ebay-label">eBay account connected</span>
+          <button type="button" className="btn-ghost" onClick={startConnect} disabled={busy}>
+            Reconnect eBay
+          </button>
           <button
             type="button"
             className="btn-ghost"
@@ -121,14 +125,14 @@ export function EbayConnect() {
           <span className="ebay-label">
             <strong>Step 1:</strong> authorize on eBay
           </span>
-          <button
+          {!authorizeUrl && <button
             type="button"
             className="btn-ghost"
             onClick={startConnect}
             disabled={busy}
           >
             Open eBay ↗
-          </button>
+          </button>}
           {authorizeUrl && (
             <a href={authorizeUrl} target="_blank" rel="noopener noreferrer">
               Continue to eBay ↗

@@ -146,7 +146,7 @@ it("pages Trading XML without coercing SKU or item numbers and checks the migrat
   try {
     const api = ebayImport("test");
     expect(await api.active((_, sku) => personal(sku))).toEqual([
-      { id: "001", sku: " Personal " },
+      { id: "001", sku: " Personal ", watchers: 0 },
     ]);
     expect(fetch.mock.calls[1][1].body).toContain("<PageNumber>2");
     await expect(api.migrate("001", "Personal-0001")).rejects.toThrow(

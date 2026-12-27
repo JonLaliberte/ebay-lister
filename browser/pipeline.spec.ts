@@ -311,8 +311,13 @@ test("upload, confirm, edit, post, and see it all after reload and on another de
   await expect(itemBox(page, items[0].sku).getByRole("button", { name: `Delete ${items[0].sku}` })).toHaveCount(0);
 
   // Same state after a reload…
+  await page.route("**/api/ebay/engagement", (route) => route.fulfill({ json: {
+    reconnect: false,
+    listings: { [posted[0].listingId!]: { watchers: 2, views: 18 } },
+  } }));
   await page.reload();
   await expectStage(page, items, "posted");
+  await expect(itemBox(page, items[0].sku)).toContainText("2 watchers · 18 views (30 days)");
 
   // …and in a fresh browser with no local state (another device), which
   // must sign in first.
@@ -335,6 +340,7 @@ test("upload, confirm, edit, post, and see it all after reload and on another de
 
   await page.goto(`/listings/${items[0].id}`);
   await expect(checklist).toHaveCount(0);
+  await expect(page.getByText("2 watchers · 18 views (30 days)")).toBeVisible();
   await page.getByLabel("Price", { exact: true }).fill("42.25");
   await page.getByRole("button", { name: "Update on eBay" }).click();
   await expect(page.getByRole("region", { name: "Live listing changes" })).toContainText("→ 42.25");

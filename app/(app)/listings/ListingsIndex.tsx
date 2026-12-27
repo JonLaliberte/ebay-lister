@@ -25,6 +25,7 @@ import {
 import type { ItemView } from "@/lib/types";
 import { useLister } from "../lister-context";
 import { BulkEdits } from "./BulkEdits";
+import { ListingCounts, ReconnectForViews, useEngagement } from "./Engagement";
 import { MarketplaceChips, StatusPill, Thumb } from "./badges";
 
 const PAGE_SIZE = 50;
@@ -94,6 +95,7 @@ export function ListingsIndex() {
   const lastPage = Math.max(0, Math.ceil(visible.length / PAGE_SIZE) - 1);
   const current = Math.min(page, lastPage);
   const rows = visible.slice(current * PAGE_SIZE, (current + 1) * PAGE_SIZE);
+  const engagement = useEngagement(ebayConnected, rows);
 
   // Everything that can go to eBay: the Ready tab, plus failed posts with
   // nothing to fix (they sit under Needs attention) that can go again.
@@ -161,6 +163,7 @@ export function ListingsIndex() {
           </div>
         )}
       </header>
+      {engagement?.reconnect && <ReconnectForViews />}
 
       {lister.optionsError && (
         <p className="note note-error">
@@ -257,6 +260,7 @@ export function ListingsIndex() {
                 <span>{formatPrice(listingPrice(i))}</span>
               </Link>
               <StatusPill item={i} />
+              <ListingCounts item={i} data={engagement} />
               <MarketplaceChips item={i} />
               {note(i) && <small className="row-note">{note(i)}</small>}
             </li>
@@ -297,6 +301,7 @@ export function ListingsIndex() {
                   <td className="mono">{i.sku}</td>
                   <td className="title-cell">
                     <Link href={`/listings/${i.id}`} className="row-title">{title(i)}</Link>
+                    <ListingCounts item={i} data={engagement} />
                     {note(i) && <small className="row-note">{note(i)}</small>}
                     {i.locationNote && <small className="row-meta">📍 {i.locationNote}</small>}
                   </td>
