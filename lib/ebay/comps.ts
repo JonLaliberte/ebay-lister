@@ -236,11 +236,14 @@ function isEbayItemUrl(url: string): boolean {
 export function acceptComps<T extends CompCandidate>(
   listing: ListingResult,
   candidates: T[],
+  excludeListingId?: string,
 ): T[] {
   const wantNew = isNewGrade(listing.ebay_condition || listing.condition);
   const seen = new Set<string>();
   return candidates
     .filter((c) => {
+      // Browse returns v1|listingId|variationId, SoldComps a legacy ID.
+      if (excludeListingId && c.id.split("|").includes(excludeListingId)) return false;
       if (seen.has(c.id)) return false;
       seen.add(c.id);
       return true;
@@ -311,6 +314,7 @@ const COMPS_CACHE_MAX = 200;
 export async function searchComps(
   appToken: string,
   listing: ListingResult,
+  excludeListingId?: string,
 ): Promise<CompsSummary> {
   const query = buildCompQuery(listing);
   const empty: CompsSummary = {
@@ -325,6 +329,7 @@ export async function searchComps(
   const selectedCondition = listing.ebay_condition || listing.condition;
   const wantNew = isNewGrade(selectedCondition);
   const cacheKey = JSON.stringify([
+    excludeListingId,
     query,
     selectedCondition,
     listing.category_id,
@@ -405,7 +410,7 @@ export async function searchComps(
       // Keep already verified candidates when optional retrieval is unavailable.
     }
   }
-  const sources = acceptComps(listing, candidates).map((c) => ({
+  const sources = acceptComps(listing, candidates, excludeListingId).map((c) => ({
     id: c.id,
     title: c.title,
     url: c.url,

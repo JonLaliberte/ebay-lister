@@ -67,10 +67,10 @@ export interface Providers {
     listing: ListingResult,
     images: WireImage[],
   ): Promise<PrepareResult | PrepareFailure>;
-  comps(listing: ListingResult): Promise<CompsSummary | null>;
+  comps(listing: ListingResult, excludeListingId?: string): Promise<CompsSummary | null>;
   // One SoldComps search, only on the owner's request; failures are
   // SoldCompsError with a message for the owner, never retried.
-  soldComps(listing: ListingResult): Promise<SoldCompsSummary>;
+  soldComps(listing: ListingResult, excludeListingId?: string): Promise<SoldCompsSummary>;
   rewrite(
     listing: ListingResult,
     comps: CompsSummary,
@@ -273,13 +273,13 @@ export const realProviders: Providers = {
     throw responseError(res.status, body.error || `Preparation failed (${res.status}).`);
   },
 
-  async comps(listing) {
-    const res = await researchListing({ listing });
+  async comps(listing, excludeListingId) {
+    const res = await researchListing({ listing }, excludeListingId);
     const body = (await res.json()) as { ok?: boolean; comps?: CompsSummary };
     return body.ok && body.comps ? body.comps : null;
   },
 
-  soldComps: (listing) => searchSoldComps(listing),
+  soldComps: (listing, excludeListingId) => searchSoldComps(listing, new Date(), excludeListingId),
 
   // Called from a request, not a job: errors reach the route as they are.
   async rewrite(listing, comps, model, context) {

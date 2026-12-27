@@ -27,7 +27,7 @@ export async function handle(job: Job): Promise<void> {
     if (!item.listing || !listing) throw new StaleJobError(`Item ${item.sku} has no listing to price-check.`);
     let comps: CompsSummary | null = null;
     try {
-      comps = await getProviders().comps(listing);
+      comps = await getProviders().comps(listing, item.ebayListingId ?? undefined);
     } catch (e) {
       // Rate limits wait and retry; anything else just means "no price data".
       if (e instanceof RetryLaterError || e instanceof PauseQueueError) throw e;

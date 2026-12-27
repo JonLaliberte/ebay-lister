@@ -9,7 +9,7 @@ import type { ListingResult } from "@/lib/types";
 
 // Market price check for a drafted listing: active-comp count, median, and
 // range. Uses the app-level eBay token, so it works before a seller connects.
-export async function researchListing(input: unknown) {
+export async function researchListing(input: unknown, excludeListingId?: string) {
   if (!isEbayAppConfigured()) {
     return NextResponse.json(
       { ok: false, error: "eBay isn't configured." },
@@ -35,7 +35,7 @@ export async function researchListing(input: unknown) {
 
   try {
     const comps = await withDeadline(25_000, async () =>
-      searchComps(await appToken(), body.listing!),
+      searchComps(await appToken(), body.listing!, excludeListingId),
     );
     // The band stays raw market truth; the "use median" affordance carries the
     // deployment's storewide markup so it matches analysis-suggested pricing.

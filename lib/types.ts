@@ -11,6 +11,7 @@ export interface ListingResult {
   category_hint?: string;
   category_id?: string;
   ebay_condition?: string;
+  priceChangedAt?: string; // Server timestamp of the last confirmed live price edit.
   // Read-only snapshot. Never send these quantities or terms back during edits.
   importedOffer?: { marketplaceId: string; quantity?: number; bestOfferEnabled?: boolean };
   evidence?: Record<string, number[]>;
@@ -139,6 +140,7 @@ export interface SoldCompSource {
 }
 
 export interface SoldCompsSummary {
+  searchKey?: string; // Identify saved checks after listing edits.
   ok: boolean; // at least one sale counted in the stats
   query: string;
   checkedAt: string;
@@ -239,6 +241,7 @@ export interface PhotoView {
   error?: string;
 }
 export interface ItemView extends ItemGroup {
+  postedAt?: string;
   liveVersion?: string; // Posted content and eBay identity, independent of local notes and cross-listing.
   stage: ItemStage;
   uploadId: string | null;

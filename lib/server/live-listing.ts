@@ -1,3 +1,7 @@
+import type { Engagement } from "@/lib/ebay/engagement";
+import { postedEngagement } from "./posted-engagement";
+import { listingAdvice, compSearchKey } from "@/lib/price-drop";
+import { isPersonalSku } from "@/lib/sku";
 import { createHash } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
@@ -13,12 +17,16 @@ import { items } from "./schema";
 import { liveVersion, toItemView } from "./views";
 import type { ItemView } from "@/lib/types";
 
-export const liveRequest = z.strictObject({
+const editRequest = z.strictObject({
   liveVersion: z.string().length(64),
   listing: listingSchema.extend({ estimates: z.record(z.string(), z.number()).optional() }),
   shipping: shippingSchema.optional(),
   confirm: z.string().length(64).optional(),
 });
+export const liveRequest = z.union([
+  editRequest,
+  editRequest.pick({ liveVersion: true, confirm: true }).extend({ lowerTo: z.number().positive() }),
+]);
 type Request = z.infer<typeof liveRequest>;
 
 // Keep all unknown fields, including nested ones. Only response metadata
@@ -62,7 +70,9 @@ export async function planLiveUpdate(
   request: Request,
   provider: Providers,
   token: string,
+  engagement?: Engagement,
 ) {
+  if (!isPersonalSku(item.sku)) throw new LiveListingError("Only Personal listings can be updated.");
   const [inventory, offer] = await Promise.all([
     provider.liveRecord(token, "inventory_item", item.sku).then((v) => inventorySchema.safeParse(v)),
     provider.liveRecord(token, "offer", offerId).then((v) => offerSchema.safeParse(v)),
@@ -104,7 +114,11 @@ export async function planLiveUpdate(
     ...sale
   } = offer.data;
   const before = item.listing!;
-  const after = request.listing;
+  const drop = "lowerTo" in request;
+  if (drop && (listingAdvice(item, engagement)?.price !== request.lowerTo ||
+      Number(sale.pricingSummary.price.value) !== Number(before.suggested_price)))
+    throw new LiveListingError("The suggestion or eBay price changed. Reload and check the price again.");
+  const after = drop ? { ...before, suggested_price: request.lowerTo } : request.listing;
   const changes: { field: string; from: string; to: string }[] = [];
   const dirty = new Set<"inventory_item" | "offer">();
   const change = (
@@ -172,7 +186,7 @@ export async function planLiveUpdate(
       change("inventory_item", stock.product, "brand", values?.[0], "Product brand");
   }
 
-  const shipping = request.shipping;
+  const shipping = drop ? undefined : request.shipping;
   if (shipping) {
     const prev = item.shipping ?? {};
     const policies = [
@@ -270,11 +284,15 @@ async function runUpdate(id: string, request: Request) {
   if (row.stage !== "posted" || !row.ebayListingId || !row.ebayOfferId || !row.listing)
     throw new StageError("This item has no linked live listing.");
   const item = toItemView(row, []);
-  const result = await planLiveUpdate(item, row.ebayOfferId, request, provider, token);
+  // Use the same cached eBay counts as the editor, never client-supplied traffic.
+  // Read them before the final inventory and offer checks.
+  const engagement = "lowerTo" in request && !listingAdvice(item) ? await postedEngagement() : undefined;
+  const result = await planLiveUpdate(item, row.ebayOfferId, request, provider, token, engagement);
   if (request.confirm) {
     const saved = { ...item.listing! };
-    const { listing } = request;
-    for (const key of [
+    if ("lowerTo" in request) {
+      saved.suggested_price = request.lowerTo;
+    } else for (const key of [
       "title",
       "description",
       "suggested_price",
@@ -290,11 +308,10 @@ async function runUpdate(id: string, request: Request) {
       "evidencePhotoIds",
       "estimates",
     ] as const)
-      Object.assign(saved, { [key]: listing[key] });
-    const searchChanged =
-      saved.title !== item.listing!.title ||
-      saved.ebay_condition !== item.listing!.ebay_condition ||
-      JSON.stringify(saved.item_specifics) !== JSON.stringify(item.listing!.item_specifics);
+      Object.assign(saved, { [key]: request.listing[key] });
+    if (Number(saved.suggested_price) !== Number(item.listing!.suggested_price))
+      saved.priceChangedAt = new Date().toISOString();
+    const searchChanged = compSearchKey(saved) !== compSearchKey(item.listing!);
     // The remote calls are complete. Check the version again in a short
     // local transaction so unrelated saves keep their own revision bumps.
     await getDb().transaction(async (tx) => {
@@ -306,9 +323,10 @@ async function runUpdate(id: string, request: Request) {
       await tx
         .update(items)
         .set({
-          compsStatus: searchChanged && row.comps ? "stale" : row.compsStatus,
+          compsStatus: searchChanged || (current.compsStatus === "loading" && toJson(saved) !== current.listing)
+            ? "stale" : current.compsStatus,
           listing: toJson(saved),
-          shipping: request.shipping ? toJson(request.shipping) : row.shipping,
+          shipping: "shipping" in request && request.shipping ? toJson(request.shipping) : row.shipping,
           listingReview: item.listingReview ? toJson({ ...item.listingReview, stale: true }) : null,
           revision: current.revision + 1,
           updatedAt: new Date(),

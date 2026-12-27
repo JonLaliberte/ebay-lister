@@ -72,6 +72,44 @@ it("reads both before preview and confirmation, then changes just price on the l
   });
 });
 
+it("rechecks the Personal price drop before confirmation and never sends quantity", async () => {
+  item.postedAt = "2020-01-01T00:00:00Z";
+  item.compsStatus = "ready";
+  item.comps = { ok: true, query: "", basis: "", count: 3, confidence: 1, median: 30 };
+  offer().availableQuantity = 7;
+  const lower = (confirm?: string) => planLiveUpdate(item, offerId,
+    liveRequest.parse({ liveVersion: "a".repeat(64), lowerTo: 40.5, confirm }), provider, "fake-token");
+  const { confirmation } = await lower();
+  item.comps.count = 2;
+  await expect(lower(confirmation)).rejects.toThrow(/suggestion/);
+  item.comps.count = 3;
+  const price = (offer().pricingSummary as { price: { value: string } }).price;
+  price.value = "38.00";
+  await expect(lower()).rejects.toThrow(/price changed/);
+  price.value = "45.00";
+  item.sku = "STORE-42";
+  await expect(lower(confirmation)).rejects.toThrow(/Personal/);
+  item.sku = sku;
+  expect(writes()).toHaveLength(0);
+  await lower(confirmation);
+  expect(writes()).toHaveLength(1);
+  expect(writes()[0][1]).toBe("offer");
+  expect(writes()[0][3]).not.toHaveProperty("availableQuantity");
+  expect(offer().pricingSummary).toMatchObject({ price: { value: "40.50" } });
+});
+
+it("rechecks traffic on a sparse listing and never discounts for low visibility", async () => {
+  item.postedAt = "2020-01-01T00:00:00Z";
+  const request = liveRequest.parse({ liveVersion: "a".repeat(64), lowerTo: 40.5 });
+  const counts = { views: 112, watchers: 0 };
+  const engagement = { listings: { [item.listingId!]: counts }, reconnect: false };
+  const { confirmation } = await planLiveUpdate(item, offerId, request, provider, "token", engagement);
+  counts.views = 12;
+  await expect(planLiveUpdate(item, offerId, { ...request, confirm: confirmation }, provider, "token", engagement))
+    .rejects.toThrow(/suggestion/);
+  expect(writes()).toHaveLength(0);
+});
+
 it("preserves unedited specifics and eBay-only inventory fields", async () => {
   inventory().groupIds = ["group"];
   inventory().availability = {

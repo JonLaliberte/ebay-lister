@@ -23,6 +23,7 @@ export function tradingFields(item: Detail) {
   const scale = metric ? 2.54 : 1;
   const best = item.BestOfferDetails?.BestOfferEnabled;
   return {
+    startTime: item.ListingDetails?.StartTime,
     fulfillmentPolicyId: p?.SellerShippingProfile?.ShippingProfileID,
     paymentPolicyId: p?.SellerPaymentProfile?.PaymentProfileID,
     returnPolicyId: p?.SellerReturnProfile?.ReturnProfileID,

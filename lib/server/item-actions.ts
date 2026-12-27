@@ -1,3 +1,4 @@
+import { compSearchKey } from "@/lib/price-drop";
 import { NextResponse } from "next/server";
 import { asc, eq } from "drizzle-orm";
 import { errorResponse } from "@/lib/server/http";
@@ -105,7 +106,7 @@ export async function prepareItemAgain(id: string): Promise<void> {
 export async function recheckPrices(id: string): Promise<void> {
   const row = await requireItem(id);
   refuseBusy(row);
-  if (!row.listing || (row.stage !== "ready" && row.stage !== "post_error"))
+  if (!row.listing || !["ready", "post_error", "posted"].includes(row.stage))
     throw new StageError("Prices can be checked once the listing is written.");
   // Not a user edit: no revision bump.
   await setItemFields(
@@ -127,13 +128,15 @@ export async function checkSoldPrices(id: string): Promise<SoldCompsSummary> {
     throw new SoldCompsError("Sold prices aren't set up (SOLDCOMPS_API_KEY, on a marketplace SoldComps covers).", 503);
   const row = await requireItem(id);
   refuseBusy(row);
-  if (!row.listing || (row.stage !== "ready" && row.stage !== "post_error"))
+  if (!row.listing || !["ready", "post_error", "posted"].includes(row.stage))
     throw new StageError("Sold prices can be checked once the listing is written.");
   if (soldChecks.has(id))
     throw new SoldCompsError("Sold prices are already being checked for this item.", 409);
   soldChecks.add(id);
   try {
-    const summary = await getProviders().soldComps(JSON.parse(row.listing) as ListingResult);
+    const listing = JSON.parse(row.listing) as ListingResult;
+    const summary = await getProviders().soldComps(listing, row.ebayListingId ?? undefined);
+    summary.searchKey = compSearchKey(listing);
     await saveSoldComps(id, row.revision, summary);
     return summary;
   } finally {

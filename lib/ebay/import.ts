@@ -102,6 +102,7 @@ const detail = z.object({
       PackageDepth: z.string().optional(),
     })
     .optional(),
+  ListingDetails: z.object({ StartTime: z.string().optional() }).optional(),
   ListingType: z.string().optional(),
   ListingDuration: z.string().optional(),
   Site: z.string().optional(),

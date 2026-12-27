@@ -97,6 +97,7 @@ export function toItemView(row: ItemRow, photoIds: string[]): ItemView {
     uploadId: row.uploadId,
     locationNote: row.locationNote,
     revision: row.revision,
+    postedAt: row.postedAt?.toISOString(),
     liveVersion: stage === "posted" ? liveVersion(row) : undefined,
     updatedAt: row.updatedAt.toISOString(),
   };

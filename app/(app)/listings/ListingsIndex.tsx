@@ -259,7 +259,7 @@ export function ListingsIndex() {
                 <strong>{title(i)}</strong>
                 <span>{formatPrice(listingPrice(i))}</span>
               </Link>
-              <StatusPill item={i} />
+              <StatusPill item={i} engagement={engagement} />
               <ListingCounts item={i} data={engagement} />
               <MarketplaceChips item={i} />
               {note(i) && <small className="row-note">{note(i)}</small>}
@@ -308,7 +308,7 @@ export function ListingsIndex() {
                   <td className="num">{formatPrice(listingPrice(i))}</td>
                   <td className="hide-sm">{conditionText(i)}</td>
                   <td><MarketplaceChips item={i} /></td>
-                  <td><StatusPill item={i} /></td>
+                  <td><StatusPill item={i} engagement={engagement} /></td>
                   <td className="hide-sm">{updatedLabel(i.updatedAt)}</td>
                   <td className="row-actions">
                     <Link href={`/listings/${i.id}`} aria-label={`Edit ${i.sku}`}>Edit</Link>

@@ -28,7 +28,13 @@ const shipping = (s?: number) => (s === undefined ? "unknown shipping" : `${mone
 // The price, the market suggestion, and the sold and active comparables that
 // back it, each with its own re-check and sources.
 // soldComps: whether sold-price checks are set up on the server.
-export function PricePanel({ item, actions, soldComps, ebayMarketplaceId }: { item: ItemView; actions: ItemActions; soldComps: boolean; ebayMarketplaceId: string }) {
+export function PricePanel({ item, actions, soldComps, ebayMarketplaceId, liveDraft }: {
+  item: ItemView;
+  actions: ItemActions;
+  soldComps: boolean;
+  ebayMarketplaceId: string;
+  liveDraft?: boolean;
+}) {
   // A second click would use another monthly search.
   const [checkingSold, setCheckingSold] = useState(false);
   const [recheckingActive, setRecheckingActive] = useState(false);
@@ -56,7 +62,7 @@ export function PricePanel({ item, actions, soldComps, ebayMarketplaceId }: { it
     suggestion !== null && suggestion.price !== soldMedian && suggestion.price !== activeMedian;
   const ownUse = (basis: "sold" | "active") => !(showSuggestion && suggestion?.basis === basis);
   // A saved check stays visible even if SoldComps is no longer set up.
-  const canCheckSold = soldComps && (item.stage === "ready" || item.stage === "post_error");
+  const canCheckSold = soldComps && (item.stage === "ready" || item.stage === "post_error" || item.stage === "posted");
   const bestOffers = sold?.sources.filter((s) => s.bestOffer).length ?? 0;
 
   const checkSold = async () => {
@@ -125,6 +131,7 @@ export function PricePanel({ item, actions, soldComps, ebayMarketplaceId }: { it
         </div>
       )}
 
+      {liveDraft && <p className="help">Confirm or discard your edits before checking prices.</p>}
       <div className="comps">
         {(sold || canCheckSold) && (
           <div className="comp">
@@ -159,7 +166,7 @@ export function PricePanel({ item, actions, soldComps, ebayMarketplaceId }: { it
                   className="link-button"
                   aria-label={soldCheckLabel}
                   title={soldCheckLabel}
-                  disabled={item.stage === "posted" || checkingSold}
+                  disabled={liveDraft || checkingSold}
                   onClick={() => void checkSold()}
                 >
                   {checkingSold ? "Checking sold prices…" : sold ? "Re-check" : "Check sold prices"}
@@ -222,7 +229,7 @@ export function PricePanel({ item, actions, soldComps, ebayMarketplaceId }: { it
               type="button"
               className="link-button"
               aria-label="Re-check comparable asking prices"
-              disabled={item.stage === "posted" || recheckingActive || item.compsStatus === "loading"}
+              disabled={liveDraft || recheckingActive || item.compsStatus === "loading"}
               onClick={() => void recheckActive()}
             >
               {recheckingActive ? "Checking…" : active ? "Re-check" : "Check asking prices"}

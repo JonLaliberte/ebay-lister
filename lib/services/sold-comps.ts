@@ -132,6 +132,7 @@ async function failure(res: Response): Promise<SoldCompsError> {
 export async function searchSoldComps(
   listing: ListingResult,
   now = new Date(),
+  excludeListingId?: string,
 ): Promise<SoldCompsSummary> {
   const key = process.env.SOLDCOMPS_API_KEY?.trim();
   if (!key) throw new SoldCompsError("Sold prices aren't set up (SOLDCOMPS_API_KEY).", 503);
@@ -198,7 +199,7 @@ export async function searchSoldComps(
       imageUrl: it.fullResThumbnailUrl ?? undefined,
     });
   }
-  const sources: SoldCompSource[] = acceptComps(listing, candidates).map((c) => ({
+  const sources: SoldCompSource[] = acceptComps(listing, candidates, excludeListingId).map((c) => ({
     id: c.id,
     title: c.title,
     url: c.url,

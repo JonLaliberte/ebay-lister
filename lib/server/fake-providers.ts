@@ -36,6 +36,8 @@ export const fakeRecords = new Map<string, Record<string, unknown>>();
 
 function importFixtures() {
   const fixtures = fakeImport(fakeRecords);
+  fixtures.listings[0].ListingDetails = { StartTime: "2020-01-01T00:00:00Z" };
+  fixtures.listings[0].SellingStatus.CurrentPrice = "50.00";
   fixtures.listings.push({ ...fixtures.listings[0], ItemID: "220000000099", Title: "Blue vase" });
   return fixtures;
 }

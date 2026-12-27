@@ -382,6 +382,7 @@ async function runImport(api: ImportProvider, id: string) {
           (message) => "Import needs attention. " + message,
         );
         const now = new Date();
+        const start = Date.parse(snapshot.trading?.startTime ?? "");
         const dates = { createdAt: now, updatedAt: now };
         await tx.insert(uploads).values({
           id: itemId,
@@ -412,7 +413,7 @@ async function runImport(api: ImportProvider, id: string) {
           shipping: JSON.stringify(fields.shipping),
           postWarnings: warnings.length ? JSON.stringify(warnings) : null,
           stage: "posted",
-          postedAt: now,
+          postedAt: start > 0 && start <= now.getTime() ? new Date(start) : now,
           ebayListingId: id,
           ebayOfferId: job.offerId,
           imageUrls: JSON.stringify(urls),

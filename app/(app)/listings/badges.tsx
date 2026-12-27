@@ -1,19 +1,27 @@
 "use client";
 
+import type { Engagement } from "@/lib/ebay/engagement";
+import { listingAdvice } from "@/lib/price-drop";
 import { STATUS_META, listingStatus, marketplaceChips } from "@/lib/listing-status";
 import type { ItemView } from "@/lib/types";
 import { useLister } from "../lister-context";
 
-export function StatusPill({ item }: { item: ItemView }) {
+export function StatusPill({ item, engagement }: { item: ItemView; engagement?: Engagement }) {
+  const drop = listingAdvice(item, engagement);
   const status = listingStatus(item);
   const meta = STATUS_META[status];
   return (
-    <span className={`pill pill-${meta.tone}`}>
-      {(status === "writing" || status === "posting") && (
-        <span className="spinner small" aria-hidden="true" />
-      )}
-      {meta.label}
-    </span>
+    <>
+      <span className={`pill pill-${meta.tone}`}>
+        {(status === "writing" || status === "posting") && (
+          <span className="spinner small" aria-hidden="true" />
+        )}
+        {meta.label}
+      </span>
+      {drop && <span className="pill pill-warn" title={drop.reason}>
+        {drop.price === null ? "Check visibility" : `Lower to $${drop.price.toFixed(2)}?`}
+      </span>}
+    </>
   );
 }
 
